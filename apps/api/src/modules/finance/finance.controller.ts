@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { FinanceService } from './finance.service';
-import { JwtAuthGuard } from '../auth/auth.guard';
+import { JwtAuthGuard, RequirePermissions } from '../auth/auth.guard';
 
 @Controller('finance')
 @UseGuards(JwtAuthGuard)
@@ -41,21 +41,25 @@ export class FinanceController {
 
   // Inventory
   @Get('inventory')
+  @RequirePermissions('inventory_view')
   getInventory(@Req() req: any, @Query() q: any) {
     return this.finance.getInventory(req.user.companyId, q);
   }
 
   @Post('inventory')
+  @RequirePermissions('inventory_manage')
   addInventory(@Req() req: any, @Body() dto: any) {
     return this.finance.addInventory(req.user.companyId, dto);
   }
 
   @Post('inventory/:id/stock-in')
+  @RequirePermissions('inventory_manage')
   stockIn(@Req() req: any, @Param('id') id: string, @Body() dto: { qty: number; ref?: string }) {
     return this.finance.stockMove(req.user.companyId, id, 'in', dto.qty, req.user.id, dto.ref);
   }
 
   @Post('inventory/:id/stock-out')
+  @RequirePermissions('inventory_manage')
   stockOut(@Req() req: any, @Param('id') id: string, @Body() dto: { qty: number; ref?: string }) {
     return this.finance.stockMove(req.user.companyId, id, 'out', dto.qty, req.user.id, dto.ref);
   }
