@@ -58,7 +58,7 @@ export function RecentRequestsWidget() {
         <h2 className="font-semibold text-[hsl(var(--foreground))]">{l.title}</h2>
         <div className="flex items-center gap-2">
           <Badge variant="secondary">{data?.total ?? 0}</Badge>
-          <Button variant="ghost" size="sm" onClick={() => router.push('/dashboard/requests')}>
+          <Button variant="ghost" size="sm" onClick={() => router.push('/requests')}>
             {l.viewAll} <ArrowRight className="h-3.5 w-3.5 ms-1" />
           </Button>
         </div>
@@ -66,7 +66,7 @@ export function RecentRequestsWidget() {
       <Table
         columns={columns}
         data={data?.data ?? []}
-        onRowClick={(r) => router.push(`/dashboard/requests/${r.id}`)}
+        onRowClick={(r) => router.push(`/requests/${r.id}`)}
         emptyTitle={lang === 'fa' ? 'هنوز درخواستی ندارید' : 'No requests yet'}
         emptyIcon="📋"
       />

@@ -12,21 +12,21 @@ interface ActionItem {
 
 // ── No JSX at module level — only icon references ────────────
 const ACTIONS_EN: ActionItem[] = [
-  { icon: Plus,     label: 'New Request',  color: '#3b82f6', href: '/dashboard/requests/new' },
-  { icon: Receipt,  label: 'New Invoice',  color: '#10b981', href: '/dashboard/finance/invoices/new' },
-  { icon: FileText, label: 'New Contract', color: '#8b5cf6', href: '/dashboard/contracts/new' },
-  { icon: Gavel,    label: 'New Tender',   color: '#f59e0b', href: '/dashboard/tenders/new' },
-  { icon: Users,    label: 'Add Employee', color: '#06b6d4', href: '/dashboard/finance/hr/new' },
-  { icon: Mail,     label: 'New Letter',   color: '#ec4899', href: '/dashboard/automation/letters/new' },
+  { icon: Plus,     label: 'New Request',  color: '#3b82f6', href: '/requests' },
+  { icon: Receipt,  label: 'New Invoice',  color: '#10b981', href: '/finance/invoices' },
+  { icon: FileText, label: 'New Contract', color: '#8b5cf6', href: '/contracts' },
+  { icon: Gavel,    label: 'New Tender',   color: '#f59e0b', href: '/trading/tender-new' },
+  { icon: Users,    label: 'Add Employee', color: '#06b6d4', href: '/finance/hr' },
+  { icon: Mail,     label: 'New Letter',   color: '#ec4899', href: '/automation/outbox' },
 ];
 
 const ACTIONS_FA: ActionItem[] = [
-  { icon: Plus,     label: 'درخواست جدید', color: '#3b82f6', href: '/dashboard/requests/new' },
-  { icon: Receipt,  label: 'فاکتور جدید',  color: '#10b981', href: '/dashboard/finance/invoices/new' },
-  { icon: FileText, label: 'قرارداد جدید', color: '#8b5cf6', href: '/dashboard/contracts/new' },
-  { icon: Gavel,    label: 'مزایده جدید',  color: '#f59e0b', href: '/dashboard/tenders/new' },
-  { icon: Users,    label: 'کارمند جدید',  color: '#06b6d4', href: '/dashboard/finance/hr/new' },
-  { icon: Mail,     label: 'مکاتبه جدید',  color: '#ec4899', href: '/dashboard/automation/letters/new' },
+  { icon: Plus,     label: 'درخواست جدید', color: '#3b82f6', href: '/requests' },
+  { icon: Receipt,  label: 'فاکتور جدید',  color: '#10b981', href: '/finance/invoices' },
+  { icon: FileText, label: 'قرارداد جدید', color: '#8b5cf6', href: '/contracts' },
+  { icon: Gavel,    label: 'مزایده جدید',  color: '#f59e0b', href: '/trading/tender-new' },
+  { icon: Users,    label: 'کارمند جدید',  color: '#06b6d4', href: '/finance/hr' },
+  { icon: Mail,     label: 'مکاتبه جدید',  color: '#ec4899', href: '/automation/outbox' },
 ];
 
 export function QuickActionsWidget() {

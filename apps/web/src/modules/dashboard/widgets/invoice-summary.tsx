@@ -28,7 +28,7 @@ export function InvoiceSummaryWidget() {
     <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] overflow-hidden">
       <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
         <h2 className="font-semibold">{l.title}</h2>
-        <Button variant="ghost" size="sm" onClick={() => router.push('/dashboard/finance/invoices')}>
+        <Button variant="ghost" size="sm" onClick={() => router.push('/finance/invoices')}>
           {l.viewAll} <ArrowRight className="h-3.5 w-3.5 ms-1" />
         </Button>
       </div>
@@ -39,7 +39,7 @@ export function InvoiceSummaryWidget() {
           </div>
         ) : (data?.data ?? []).map((inv: Invoice) => (
           <div key={inv.id}
-            onClick={() => router.push(`/dashboard/finance/invoices/${inv.id}`)}
+            onClick={() => router.push(`/finance/invoices/${inv.id}`)}
             className="flex items-center gap-3 px-5 py-3 hover:bg-[hsl(var(--muted)/0.4)] cursor-pointer transition-colors"
           >
             <div className="flex-1 min-w-0">
