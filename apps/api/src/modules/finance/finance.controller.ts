@@ -14,6 +14,7 @@ export class FinanceController {
   }
 
   @Post('invoices')
+  @RequirePermissions('invoice_create')
   createInvoice(@Req() req: any, @Body() dto: any) {
     return this.finance.createInvoice(req.user.companyId, req.user.id, dto);
   }

@@ -40,8 +40,8 @@ export class AuthService {
       throw new ForbiddenException(`Account locked. Retry in ${rem} minutes.`);
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { phone: dto.phone },
+    const user = await this.prisma.user.findFirst({
+      where: { phone: { equals: dto.phone.trim(), mode: 'insensitive' } },
       include: {
         company: true,
         role: { include: { permissions: { include: { permission: true } } } },
