@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
 import { exportInvoicePDF } from '@/lib/export-pdf';
+import { downloadCsv } from '@/lib/export-csv';
 
 // ── Types ─────────────────────────────────────────────────────
 interface InvoiceItem {
@@ -104,10 +105,16 @@ export function Invoices({ isPurchase }: Props) {
           </h1>
           <p className="text-sm text-[hsl(var(--muted-foreground))]">{filtered.length} {fa ? 'فاکتور' : 'invoices'}</p>
         </div>
-        <button onClick={() => setShowNew(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium hover:opacity-90">
-          ➕ {fa ? 'فاکتور جدید' : 'New Invoice'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => downloadCsv('/finance/export/invoices', 'invoices.csv', { type: isPurchase ? 'purchase' : 'sale' })}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium hover:bg-[hsl(var(--muted)/0.5)]">
+            📥 {fa ? 'خروجی CSV' : 'Export CSV'}
+          </button>
+          <button onClick={() => setShowNew(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium hover:opacity-90">
+            ➕ {fa ? 'فاکتور جدید' : 'New Invoice'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-3">
