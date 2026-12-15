@@ -93,3 +93,37 @@ export class UpdateCompanyDto {
   @IsOptional() @IsString() logo?: string;
   @IsOptional() @IsString() stamp?: string;
 }
+
+export class CreateCompanyUserDto {
+  @IsString() @IsNotEmpty()
+  name: string;
+
+  @IsString() @IsNotEmpty()
+  phone: string;
+
+  @IsOptional() @IsString()
+  title?: string;
+
+  @IsOptional() @IsString()
+  department?: string;
+
+  @IsOptional() @IsString()
+  role?: string;
+}
+
+export class CreateCompanyDto {
+  @IsString() @IsNotEmpty()
+  name: string;
+
+  @IsOptional() @IsString()
+  phone?: string;
+
+  @IsOptional() @IsString()
+  country?: string;
+
+  @IsString() @IsNotEmpty()
+  adminName: string;
+
+  @IsString() @IsNotEmpty()
+  adminPhone: string;
+}

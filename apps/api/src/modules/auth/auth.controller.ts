@@ -1,8 +1,8 @@
-import { Controller, Post, Patch, Body, Get, UseGuards, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Patch, Delete, Param, Body, Get, UseGuards, Req, HttpCode, HttpStatus, ForbiddenException } from '@nestjs/common';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
-import { LoginDto, RegisterDto, RefreshDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto, UpdateCompanyDto, SendOtpDto } from './auth.dto';
-import { JwtAuthGuard, Public } from './auth.guard';
+import { LoginDto, RegisterDto, RefreshDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto, UpdateCompanyDto, SendOtpDto, CreateCompanyUserDto, CreateCompanyDto } from './auth.dto';
+import { JwtAuthGuard, Public, RequirePermissions } from './auth.guard';
 
 @Controller('auth')
 @UseGuards(JwtAuthGuard)
@@ -70,5 +70,57 @@ export class AuthController {
   @Patch('company')
   updateCompany(@Req() req: any, @Body() dto: UpdateCompanyDto) {
     return this.authService.updateCompany(req.user.companyId, dto);
+  }
+
+  // ── Company-scoped user management ───────────────────────────────────
+
+  @Get('users')
+  @RequirePermissions('user_manage')
+  getCompanyUsers(@Req() req: any) {
+    return this.authService.getCompanyUsers(req.user.companyId);
+  }
+
+  @Post('users')
+  @RequirePermissions('user_manage')
+  createCompanyUser(@Req() req: any, @Body() dto: CreateCompanyUserDto) {
+    return this.authService.createCompanyUser(req.user.companyId, dto);
+  }
+
+  @Patch('users/:id/toggle')
+  @RequirePermissions('user_manage')
+  toggleCompanyUser(@Req() req: any, @Param('id') id: string) {
+    return this.authService.toggleCompanyUserActive(req.user.companyId, Number(id));
+  }
+
+  @Delete('users/:id')
+  @RequirePermissions('user_manage')
+  deleteCompanyUser(@Req() req: any, @Param('id') id: string) {
+    return this.authService.deleteCompanyUser(req.user.companyId, Number(id));
+  }
+
+  // ── Platform-wide company management (sys_admin only — checked here,     ──
+  // ── never via @RequirePermissions, since that decorator bypasses for    ──
+  // ── company_admin too, which must NOT see other companies' data) ────────
+
+  private assertSysAdmin(user: any) {
+    if (user?.role?.name !== 'sys_admin') throw new ForbiddenException('System admin only');
+  }
+
+  @Get('platform/companies')
+  listAllCompanies(@Req() req: any) {
+    this.assertSysAdmin(req.user);
+    return this.authService.listAllCompanies();
+  }
+
+  @Post('platform/companies')
+  createCompany(@Req() req: any, @Body() dto: CreateCompanyDto) {
+    this.assertSysAdmin(req.user);
+    return this.authService.createCompanyWithAdmin(dto);
+  }
+
+  @Patch('platform/companies/:id/toggle')
+  toggleCompany(@Req() req: any, @Param('id') id: string) {
+    this.assertSysAdmin(req.user);
+    return this.authService.toggleCompanyActive(Number(id));
   }
 }

@@ -2,7 +2,8 @@ import { Injectable, UnauthorizedException, BadRequestException, ForbiddenExcept
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as bcrypt from 'bcrypt';
-import { LoginDto, RegisterDto, RefreshDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto, UpdateCompanyDto } from './auth.dto';
+import * as crypto from 'crypto';
+import { LoginDto, RegisterDto, RefreshDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto, UpdateCompanyDto, CreateCompanyUserDto, CreateCompanyDto } from './auth.dto';
 import { EmailService } from '../notifications/email.service';
 import { SmsService } from '../notifications/sms.service';
 import { WhatsAppService } from '../notifications/whatsapp.service';
@@ -328,6 +329,122 @@ export class AuthService {
       });
     }
     return { success: true };
+  }
+
+  private generatePassword(len = 14): string {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '!@#%^&*-_=+';
+    const all = upper + lower + digits + symbols;
+    const pick = (set: string) => set[crypto.randomInt(set.length)];
+    const pw = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+    for (let i = pw.length; i < len; i++) pw.push(pick(all));
+    for (let i = pw.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [pw[i], pw[j]] = [pw[j], pw[i]];
+    }
+    return pw.join('');
+  }
+
+  // ── Company-scoped user management (company_admin / owner) ──────────────
+
+  async getCompanyUsers(companyId: number) {
+    const users = await this.prisma.user.findMany({
+      where: { companyId },
+      include: { role: true },
+      orderBy: { id: 'asc' },
+    });
+    return users.map(({ password, twoFactorSecret, ...safe }) => safe);
+  }
+
+  async createCompanyUser(companyId: number, dto: CreateCompanyUserDto) {
+    const exists = await this.prisma.user.findFirst({ where: { phone: { equals: dto.phone.trim(), mode: 'insensitive' } } });
+    if (exists) throw new BadRequestException('Phone/username already exists');
+
+    const roleName = dto.role || 'viewer';
+    const role = await this.prisma.role.findFirst({ where: { name: roleName, companyId: null } });
+    if (!role) throw new BadRequestException('Unknown role');
+
+    const password = this.generatePassword();
+    const hashed = await bcrypt.hash(password, 12);
+    const user = await this.prisma.user.create({
+      data: {
+        name: dto.name,
+        phone: dto.phone.trim(),
+        password: hashed,
+        companyId,
+        roleId: role.id,
+        jobTitle: dto.title,
+        department: dto.department,
+        isCompanyAdmin: roleName === 'company_admin',
+      },
+      include: { role: true },
+    });
+    const { password: _pw, twoFactorSecret, ...safe } = user;
+    return { ...safe, tempPassword: password };
+  }
+
+  async toggleCompanyUserActive(companyId: number, userId: number) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, companyId } });
+    if (!user) throw new BadRequestException('User not found');
+    const updated = await this.prisma.user.update({ where: { id: userId }, data: { isActive: !user.isActive } });
+    const { password, twoFactorSecret, ...safe } = updated;
+    return safe;
+  }
+
+  async deleteCompanyUser(companyId: number, userId: number) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, companyId } });
+    if (!user) throw new BadRequestException('User not found');
+    try {
+      await this.prisma.user.delete({ where: { id: userId } });
+      return { deleted: true };
+    } catch {
+      // Referenced elsewhere (approvals, audit logs, etc.) — deactivate instead of losing history
+      await this.prisma.user.update({ where: { id: userId }, data: { isActive: false } });
+      return { deleted: false, deactivated: true };
+    }
+  }
+
+  // ── Platform-wide company management (sys_admin only) ───────────────────
+
+  async listAllCompanies() {
+    return this.prisma.company.findMany({
+      include: { _count: { select: { users: true } } },
+      orderBy: { id: 'asc' },
+    });
+  }
+
+  async createCompanyWithAdmin(dto: CreateCompanyDto) {
+    const exists = await this.prisma.user.findFirst({ where: { phone: { equals: dto.adminPhone.trim(), mode: 'insensitive' } } });
+    if (exists) throw new BadRequestException('Admin phone already exists');
+
+    const role = await this.prisma.role.findFirst({ where: { name: 'company_admin', companyId: null } });
+    if (!role) throw new BadRequestException('System roles not initialized');
+
+    const password = this.generatePassword();
+    const hashed = await bcrypt.hash(password, 12);
+    const company = await this.prisma.company.create({
+      data: { name: dto.name, phone: dto.phone, country: dto.country || 'Iran' },
+    });
+    const admin = await this.prisma.user.create({
+      data: {
+        name: dto.adminName,
+        phone: dto.adminPhone.trim(),
+        password: hashed,
+        companyId: company.id,
+        roleId: role.id,
+        isCompanyAdmin: true,
+      },
+    });
+    const { password: _pw, twoFactorSecret, ...safeAdmin } = admin;
+    return { company, admin: { ...safeAdmin, tempPassword: password } };
+  }
+
+  async toggleCompanyActive(companyId: number) {
+    const company = await this.prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new BadRequestException('Company not found');
+    return this.prisma.company.update({ where: { id: companyId }, data: { isActive: !company.isActive } });
   }
 
   async validateToken(token: string) {

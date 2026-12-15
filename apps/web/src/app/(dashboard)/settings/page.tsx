@@ -19,47 +19,17 @@ import { PricingPlansPage } from '@/modules/saas/billing/pricing-plans';
 
 type SettingsTab = 'profile'|'appearance'|'notifications'|'security'|'language'|'users'|'company'|'roles'|'admin'|'audit-log'|'api-keys'|'super-admin'|'letterhead'|'pricing';
 
-const ALL_PERMS: Record<string,{label:string;group:string}> = {
-  req_approve:     {label:'تایید قیمت',      group:'خریدار'},
-  havaleh_view:    {label:'مشاهده حواله',    group:'خریدار'},
-  tender_bid:      {label:'شرکت در مزایده', group:'خریدار'},
-  quote_view:      {label:'مشاهده درخواست', group:'فروشنده'},
-  quote_give:      {label:'اعلام قیمت',     group:'فروشنده'},
-  havaleh_issue:   {label:'صدور حواله',     group:'فروشنده'},
-  tender_create:   {label:'ایجاد مزایده',   group:'فروشنده'},
-  tender_open:     {label:'باز کردن پاکت',  group:'فروشنده'},
-  pay_view:        {label:'مشاهده پرداخت',  group:'مالی'},
-  pay_confirm:     {label:'تایید پرداخت',   group:'مالی'},
-  conn_manage:     {label:'مدیریت اتصالات', group:'عمومی'},
-  report_view:     {label:'مشاهده گزارش',   group:'عمومی'},
-  user_manage:     {label:'مدیریت کاربران', group:'عمومی'},
-  shipment_view:   {label:'مشاهده محموله',  group:'حمل'},
-  shipment_update: {label:'آپدیت حمل',      group:'حمل'},
+// Real system roles (matches the `roles` table — company_admin/owner/finance/purchase/sales/logistics_mgr/viewer;
+// sys_admin is platform-wide and not assignable to company staff from here).
+const REAL_ROLES: Record<string,{labelFa:string;labelEn:string;color:string}> = {
+  company_admin: {labelFa:'ادمین شرکت',       labelEn:'Company Admin',    color:'#f59e0b'},
+  owner:         {labelFa:'مدیرعامل',          labelEn:'Owner',            color:'#ef4444'},
+  finance:       {labelFa:'مدیر مالی',         labelEn:'Finance',          color:'#3b82f6'},
+  purchase:      {labelFa:'کارشناس خرید',      labelEn:'Buyer',            color:'#10b981'},
+  sales:         {labelFa:'کارشناس فروش',      labelEn:'Sales',            color:'#06b6d4'},
+  logistics_mgr: {labelFa:'مدیر حمل‌ونقل',     labelEn:'Logistics Manager',color:'#8b5cf6'},
+  viewer:        {labelFa:'ناظر',              labelEn:'Viewer',           color:'#6b7280'},
 };
-
-const PRESET_ROLES: Record<string,{label:string;color:string;perms:string[]}> = {
-  company_admin: {label:'ادمین شرکت',   color:'#f59e0b', perms:Object.keys(ALL_PERMS)},
-  finance:       {label:'مدیر مالی',    color:'#3b82f6', perms:['pay_view','pay_confirm','havaleh_view','report_view','quote_view']},
-  purchase:      {label:'کارشناس خرید', color:'#10b981', perms:['quote_view','tender_bid','conn_manage','havaleh_view']},
-  viewer:        {label:'ناظر',         color:'#6b7280', perms:['quote_view','havaleh_view','pay_view','report_view']},
-  custom:        {label:'سفارشی',       color:'#8b5cf6', perms:[]},
-};
-
-type SubUser = {id:string;name:string;phone:string;role:string;title:string;department:string;perms:string[];active:boolean;isAdmin:boolean};
-
-const INIT_USERS: SubUser[] = [
-  {id:'u1',name:'احمد رضایی', phone:'09121111111',role:'company_admin',title:'مدیرعامل',     department:'مدیریت',  perms:Object.keys(ALL_PERMS) as string[],active:true, isAdmin:true},
-  {id:'u2',name:'مریم احمدی', phone:'09129991111',role:'finance',      title:'مدیر مالی',   department:'مالی',    perms:['pay_view','pay_confirm','havaleh_view','report_view'],active:true, isAdmin:false},
-  {id:'u3',name:'رضا کریمی',  phone:'09125551111',role:'purchase',     title:'کارشناس خرید',department:'بازرگانی',perms:['quote_view','tender_bid','conn_manage'],active:true, isAdmin:false},
-  {id:'u4',name:'سارا محمدی', phone:'09128881111',role:'viewer',       title:'ناظر عملیات', department:'بازرگانی',perms:['quote_view','havaleh_view'],active:false,isAdmin:false},
-];
-
-const INIT_COMPANIES = [
-  {id:'c1',name:'شرکت بازرگانی الفا',phone:'09122222222',country:'Iran',type:'trading',  users:3,active:true, code:'ALFA-001'},
-  {id:'c2',name:'مهر پارس',          phone:'09123333333',country:'Iran',type:'supplier', users:2,active:true, code:'MEHR-002'},
-  {id:'c3',name:'ارمغان لجستیک',     phone:'09124444444',country:'Iran',type:'logistics',users:4,active:true, code:'ARMG-003'},
-  {id:'c4',name:'تجارت نوین',        phone:'09125555555',country:'UAE', type:'trading',  users:1,active:false,code:'TRNW-004'},
-];
 function Avatar({name, color='#3b82f6'}: {name:string;color?:string}) {
   return (
     <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0" style={{background:color}}>
@@ -68,27 +38,28 @@ function Avatar({name, color='#3b82f6'}: {name:string;color?:string}) {
   );
 }
 
-function UserRow({u,fa,onToggle,onDelete}: {u:SubUser;fa:boolean;onToggle:()=>void;onDelete:()=>void}) {
-  const role = PRESET_ROLES[u.role];
+function UserRow({u,fa,isSelf,onToggle,onDelete}: {u:any;fa:boolean;isSelf:boolean;onToggle:()=>void;onDelete:()=>void}) {
+  const roleName = u.role?.name;
+  const role = REAL_ROLES[roleName];
+  const roleLabel = fa ? (u.role?.labelFa || role?.labelFa) : (role?.labelEn || u.role?.label);
   return (
     <div className="flex items-center gap-3 p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))]">
       <Avatar name={u.name} color={role?.color}/>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-bold text-sm">{u.name}</span>
-          {u.isAdmin && <span className="text-[10px] bg-amber-500/20 text-amber-500 px-1.5 py-0.5 rounded-full">{fa?'ادمین':'Admin'}</span>}
-          {role && <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{background:role.color+'22',color:role.color}}>{role.label}</span>}
+          {u.isCompanyAdmin && <span className="text-[10px] bg-amber-500/20 text-amber-500 px-1.5 py-0.5 rounded-full">{fa?'ادمین':'Admin'}</span>}
+          {roleLabel && <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{background:(role?.color||'#6b7280')+'22',color:role?.color||'#6b7280'}}>{roleLabel}</span>}
         </div>
-        <div className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">{u.title}{u.department?' | '+u.department:''} | {u.phone}</div>
-        <div className="text-[10px] text-[hsl(var(--muted-foreground))]">{u.perms.length}/{Object.keys(ALL_PERMS).length} {fa?'دسترسی':'perms'}</div>
+        <div className="text-xs text-[hsl(var(--muted-foreground))] mt-0.5">{u.jobTitle}{u.department?' | '+u.department:''} | {u.phone}</div>
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
-        <span className={'text-[10px] px-1.5 py-0.5 rounded-full '+(u.active?'bg-green-500/10 text-green-500':'bg-gray-500/10 text-gray-400')}>
-          {u.active?(fa?'فعال':'Active'):(fa?'غیرفعال':'Inactive')}
+        <span className={'text-[10px] px-1.5 py-0.5 rounded-full '+(u.isActive?'bg-green-500/10 text-green-500':'bg-gray-500/10 text-gray-400')}>
+          {u.isActive?(fa?'فعال':'Active'):(fa?'غیرفعال':'Inactive')}
         </span>
-        {!u.isAdmin && <>
+        {!isSelf && <>
           <button onClick={onToggle} className="p-1.5 rounded-lg hover:bg-[hsl(var(--muted)/0.5)]">
-            {u.active ? <X className="w-3.5 h-3.5"/> : <Check className="w-3.5 h-3.5"/>}
+            {u.isActive ? <X className="w-3.5 h-3.5"/> : <Check className="w-3.5 h-3.5"/>}
           </button>
           <button onClick={onDelete} className="p-1.5 rounded-lg hover:bg-red-500/10 text-red-400"><Trash2 className="w-3.5 h-3.5"/></button>
         </>}
@@ -97,11 +68,11 @@ function UserRow({u,fa,onToggle,onDelete}: {u:SubUser;fa:boolean;onToggle:()=>vo
   );
 }
 
-function AddUserModal({fa,onClose,onSave}: {fa:boolean;onClose:()=>void;onSave:(u:SubUser)=>void}) {
+function AddUserModal({fa,saving,onClose,onSave}: {fa:boolean;saving:boolean;onClose:()=>void;onSave:(u:{name:string;phone:string;title:string;department:string;role:string})=>void}) {
   const { toast } = useUIStore();
-  const [form,setForm] = useState({name:'',phone:'',title:'',department:'',role:'purchase'});
+  const [form,setForm] = useState({name:'',phone:'',title:'',department:'',role:'viewer'});
   const set = (k:string) => (e:any) => setForm(f=>({...f,[k]:e.target.value}));
-  const role = PRESET_ROLES[form.role];
+  const role = REAL_ROLES[form.role];
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-[hsl(var(--background))] rounded-2xl p-6 w-full max-w-lg border border-[hsl(var(--border))] max-h-[90vh] overflow-y-auto">
@@ -110,37 +81,34 @@ function AddUserModal({fa,onClose,onSave}: {fa:boolean;onClose:()=>void;onSave:(
           <div className="grid grid-cols-2 gap-3">
             <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'نام':'Name'} *</label>
               <input value={form.name} onChange={set('name')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
-            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'موبایل':'Phone'} *</label>
+            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'موبایل / نام کاربری':'Phone / Username'} *</label>
               <input value={form.phone} onChange={set('phone')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
-            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'عنوان شغلی':'Title'} *</label>
+            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'عنوان شغلی':'Title'}</label>
               <input value={form.title} onChange={set('title')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
             <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'دپارتمان':'Dept'}</label>
               <input value={form.department} onChange={set('department')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
           </div>
           <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'نقش':'Role'}</label>
             <select value={form.role} onChange={set('role')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none">
-              {Object.entries(PRESET_ROLES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}
+              {Object.entries(REAL_ROLES).map(([k,v])=><option key={k} value={k}>{fa?v.labelFa:v.labelEn}</option>)}
             </select></div>
-          {role && <div className="bg-[hsl(var(--secondary))] rounded-lg p-3">
-            <p className="text-xs font-semibold mb-1.5">{fa?'دسترسی‌های این نقش:':'Permissions:'}</p>
-            <div className="flex flex-wrap gap-1">{role.perms.length===0?<span className="text-xs text-[hsl(var(--muted-foreground))]">{fa?'بدون دسترسی':'None'}</span>:role.perms.map(p=><span key={p} className="text-[10px] bg-[hsl(var(--background))] border border-[hsl(var(--border))] rounded px-1.5 py-0.5">{ALL_PERMS[p]?.label}</span>)}</div>
-          </div>}
+          {role && <p className="text-xs text-[hsl(var(--muted-foreground))]">{fa?'دسترسی‌های این کاربر بر اساس نقش انتخابی تعیین می‌شود.':"This user's permissions are determined by the selected role."}</p>}
         </div>
         <div className="flex gap-2 mt-4 justify-end">
           <button onClick={onClose} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa?'انصراف':'Cancel'}</button>
-          <button onClick={()=>{
-            if(!form.name||!form.phone||!form.title){toast('error', fa?'فیلدهای الزامی':'Required');return;}
-            onSave({...form,id:'u'+Date.now(),perms:PRESET_ROLES[form.role]?.perms||[],active:true,isAdmin:false});
-          }} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold">{fa?'ثبت کاربر':'Add'}</button>
+          <button disabled={saving} onClick={()=>{
+            if(!form.name||!form.phone){toast('error', fa?'فیلدهای الزامی':'Required');return;}
+            onSave(form);
+          }} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold disabled:opacity-50">{saving?(fa?'در حال ثبت…':'Adding…'):(fa?'ثبت کاربر':'Add')}</button>
         </div>
       </div>
     </div>
   );
 }
 
-function AddCompanyModal({fa,onClose,onSave}: {fa:boolean;onClose:()=>void;onSave:(c:any)=>void}) {
+function AddCompanyModal({fa,saving,onClose,onSave}: {fa:boolean;saving:boolean;onClose:()=>void;onSave:(c:{name:string;phone:string;country:string;adminName:string;adminPhone:string})=>void}) {
   const { toast } = useUIStore();
-  const [form,setForm] = useState({name:'',phone:'',country:'Iran',type:'trading',adminName:'',adminPhone:''});
+  const [form,setForm] = useState({name:'',phone:'',country:'Iran',adminName:'',adminPhone:''});
   const set = (k:string) => (e:any) => setForm(f=>({...f,[k]:e.target.value}));
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -150,18 +118,11 @@ function AddCompanyModal({fa,onClose,onSave}: {fa:boolean;onClose:()=>void;onSav
           <div className="grid grid-cols-2 gap-3">
             <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'نام شرکت':'Name'} *</label>
               <input value={form.name} onChange={set('name')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
-            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'تلفن':'Phone'} *</label>
+            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'تلفن':'Phone'}</label>
               <input value={form.phone} onChange={set('phone')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/></div>
             <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'کشور':'Country'}</label>
               <select value={form.country} onChange={set('country')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none">
                 {['Iran','UAE','Turkey','China','India','Germany'].map(c=><option key={c}>{c}</option>)}</select></div>
-            <div><label className="text-xs text-[hsl(var(--muted-foreground))] block mb-1">{fa?'نوع':'Type'}</label>
-              <select value={form.type} onChange={set('type')} className="w-full bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none">
-                <option value="trading">{fa?'بازرگانی':'Trading'}</option>
-                <option value="supplier">{fa?'تامین‌کننده':'Supplier'}</option>
-                <option value="logistics">{fa?'حمل و نقل':'Logistics'}</option>
-                <option value="manufacturer">{fa?'تولیدی':'Manufacturer'}</option>
-              </select></div>
           </div>
           <div className="border-t border-[hsl(var(--border))] pt-3">
             <p className="text-xs font-semibold mb-2">{fa?'ادمین شرکت':'Company Admin'}</p>
@@ -175,10 +136,10 @@ function AddCompanyModal({fa,onClose,onSave}: {fa:boolean;onClose:()=>void;onSav
         </div>
         <div className="flex gap-2 mt-4 justify-end">
           <button onClick={onClose} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa?'انصراف':'Cancel'}</button>
-          <button onClick={()=>{
-            if(!form.name||!form.phone||!form.adminName||!form.adminPhone){toast('error', fa?'فیلدهای الزامی':'Required');return;}
-            onSave({...form,id:'c'+Date.now(),users:1,active:true,code:form.name.slice(0,4).toUpperCase()+'-'+Date.now().toString().slice(-3)});
-          }} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold">{fa?'ایجاد شرکت':'Create'}</button>
+          <button disabled={saving} onClick={()=>{
+            if(!form.name||!form.adminName||!form.adminPhone){toast('error', fa?'فیلدهای الزامی':'Required');return;}
+            onSave(form);
+          }} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold disabled:opacity-50">{saving?(fa?'در حال ایجاد…':'Creating…'):(fa?'ایجاد شرکت':'Create')}</button>
         </div>
       </div>
     </div>
@@ -317,11 +278,87 @@ export default function SettingsPage() {
   const router = useRouter();
   const fa = lang === 'fa';
   const [tab, setTab] = useState<SettingsTab>('profile');
-  const [users, setUsers] = useState<SubUser[]>(INIT_USERS);
-  const [companies, setCompanies] = useState(INIT_COMPANIES);
+  const isSysAdmin = (typeof user?.role === 'string' ? user.role : (user?.role as any)?.name) === 'sys_admin';
+
+  const [users, setUsers] = useState<any[]>([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [addingUser, setAddingUser] = useState(false);
+  const [companies, setCompanies] = useState<any[]>([]);
+  const [companiesLoading, setCompaniesLoading] = useState(true);
+  const [addingCompany, setAddingCompany] = useState(false);
   const [showAddUser, setShowAddUser] = useState(false);
   const [showAddCompany, setShowAddCompany] = useState(false);
   const [userFilter, setUserFilter] = useState('');
+
+  const loadUsers = () => {
+    setUsersLoading(true);
+    authService.getCompanyUsers().then(setUsers).catch(() => {}).finally(() => setUsersLoading(false));
+  };
+  useEffect(() => { loadUsers(); }, []);
+
+  useEffect(() => {
+    if (!isSysAdmin) { setCompaniesLoading(false); return; }
+    setCompaniesLoading(true);
+    authService.listPlatformCompanies().then(setCompanies).catch(() => {}).finally(() => setCompaniesLoading(false));
+  }, [isSysAdmin]);
+
+  const handleAddUser = async (form: {name:string;phone:string;title:string;department:string;role:string}) => {
+    setAddingUser(true);
+    try {
+      const created = await authService.createCompanyUser({ name: form.name, phone: form.phone, title: form.title, department: form.department, role: form.role });
+      setShowAddUser(false);
+      loadUsers();
+      window.alert((fa ? `کاربر ساخته شد.\nنام کاربری: ${created.phone}\nرمز عبور موقت: ${created.tempPassword}\nلطفاً این رمز را همین الان ذخیره کنید.` : `User created.\nUsername: ${created.phone}\nTemporary password: ${created.tempPassword}\nSave this now — it won't be shown again.`));
+    } catch (err: any) {
+      toast('error', err.message || (fa ? 'خطا در ایجاد کاربر' : 'Failed to create user'));
+    } finally {
+      setAddingUser(false);
+    }
+  };
+
+  const handleToggleUser = async (id: number) => {
+    try {
+      await authService.toggleCompanyUser(id);
+      loadUsers();
+    } catch (err: any) {
+      toast('error', err.message || (fa ? 'خطا' : 'Failed'));
+    }
+  };
+
+  const handleDeleteUser = async (id: number) => {
+    if (!confirm(fa ? 'حذف شود؟' : 'Delete?')) return;
+    try {
+      const res = await authService.deleteCompanyUser(id);
+      loadUsers();
+      if (res?.deactivated) toast('info', fa ? 'این کاربر در جاهای دیگر استفاده شده، به‌جای حذف غیرفعال شد' : 'User is referenced elsewhere — deactivated instead of deleted');
+      else toast('success', fa ? 'کاربر حذف شد' : 'User deleted');
+    } catch (err: any) {
+      toast('error', err.message || (fa ? 'خطا' : 'Failed'));
+    }
+  };
+
+  const handleAddCompany = async (form: {name:string;phone:string;country:string;adminName:string;adminPhone:string}) => {
+    setAddingCompany(true);
+    try {
+      const created = await authService.createPlatformCompany(form);
+      setShowAddCompany(false);
+      authService.listPlatformCompanies().then(setCompanies).catch(() => {});
+      window.alert((fa ? `شرکت ساخته شد.\nادمین: ${created.admin.phone}\nرمز عبور موقت: ${created.admin.tempPassword}\nلطفاً این رمز را همین الان ذخیره کنید.` : `Company created.\nAdmin username: ${created.admin.phone}\nTemporary password: ${created.admin.tempPassword}\nSave this now — it won't be shown again.`));
+    } catch (err: any) {
+      toast('error', err.message || (fa ? 'خطا در ایجاد شرکت' : 'Failed to create company'));
+    } finally {
+      setAddingCompany(false);
+    }
+  };
+
+  const handleToggleCompany = async (id: number) => {
+    try {
+      await authService.togglePlatformCompany(id);
+      authService.listPlatformCompanies().then(setCompanies).catch(() => {});
+    } catch (err: any) {
+      toast('error', err.message || (fa ? 'خطا' : 'Failed'));
+    }
+  };
 
   // Profile form state
   const [profileName, setProfileName] = useState(user?.name || '');
@@ -384,7 +421,7 @@ export default function SettingsPage() {
     {id:'super-admin', icon:<Shield className="h-4 w-4"/>,    fa:'سوپر ادمین',        ar:'المشرف العام',      hi:'सुपर एडमिन',       en:'Super Admin'},
     {id:'letterhead',  icon:<FileText className="h-4 w-4"/>,  fa:'سربرگ دیجیتال',    ar:'الرأسية',           hi:'लेटरहेड',          en:'Letterhead'},
     {id:'pricing',     icon:<CreditCard className="h-4 w-4"/>,fa:'پلن اشتراک',        ar:'الاشتراك',          hi:'सदस्यता',          en:'Subscription'},
-  ];
+  ].filter(t => t.id !== 'admin' || isSysAdmin);
 
   const filteredUsers = users.filter(u => !userFilter || u.name.includes(userFilter) || u.phone.includes(userFilter));
 
@@ -520,7 +557,7 @@ export default function SettingsPage() {
                 </button>
               </div>
               <div className="grid grid-cols-4 gap-3">
-                {[{l:fa?'کل':'Total',v:users.length,c:'#3b82f6'},{l:fa?'فعال':'Active',v:users.filter(u=>u.active).length,c:'#10b981'},{l:fa?'ادمین':'Admins',v:users.filter(u=>u.isAdmin).length,c:'#f59e0b'},{l:fa?'دپارتمان':'Depts',v:new Set(users.map(u=>u.department).filter(Boolean)).size,c:'#8b5cf6'}].map((s,i)=>(
+                {[{l:fa?'کل':'Total',v:users.length,c:'#3b82f6'},{l:fa?'فعال':'Active',v:users.filter(u=>u.isActive).length,c:'#10b981'},{l:fa?'ادمین':'Admins',v:users.filter(u=>u.isCompanyAdmin).length,c:'#f59e0b'},{l:fa?'دپارتمان':'Depts',v:new Set(users.map(u=>u.department).filter(Boolean)).size,c:'#8b5cf6'}].map((s,i)=>(
                   <div key={i} className="bg-[hsl(var(--background))] border border-[hsl(var(--border))] rounded-xl p-3 text-center">
                     <div className="text-xl font-bold" style={{color:s.c}}>{s.v}</div>
                     <div className="text-xs text-[hsl(var(--muted-foreground))]">{s.l}</div>
@@ -529,33 +566,31 @@ export default function SettingsPage() {
               </div>
               <input value={userFilter} onChange={e=>setUserFilter(e.target.value)} placeholder={fa?'جستجو...':'Search...'}
                 className="w-full bg-[hsl(var(--background))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm outline-none"/>
-              <div className="space-y-2">
-                {filteredUsers.map(u=>(
-                  <UserRow key={u.id} u={u} fa={fa}
-                    onToggle={()=>setUsers(us=>us.map(x=>x.id===u.id?{...x,active:!x.active}:x))}
-                    onDelete={()=>{if(confirm(fa?'حذف شود؟':'Delete?'))setUsers(us=>us.filter(x=>x.id!==u.id));}}
-                  />
-                ))}
-              </div>
+              {usersLoading ? (
+                <div className="p-8 text-center text-[hsl(var(--muted-foreground))]">{fa?'در حال بارگذاری…':'Loading…'}</div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredUsers.map(u=>(
+                    <UserRow key={u.id} u={u} fa={fa} isSelf={u.id===user?.id}
+                      onToggle={()=>handleToggleUser(u.id)}
+                      onDelete={()=>handleDeleteUser(u.id)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
           {tab==='roles' && (
             <div className="space-y-4">
               <h2 className="font-semibold text-lg">{fa?'نقش‌ها و دسترسی‌ها':'Roles'}</h2>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">{fa?'نقش‌ها سیستمی هستند و دسترسی هر نقش توسط سرور تعیین می‌شود.':'Roles are system-defined; each role\'s permissions are enforced by the server.'}</p>
               <div className="space-y-3">
-                {Object.entries(PRESET_ROLES).map(([key,role])=>(
+                {Object.entries(REAL_ROLES).map(([key,role])=>(
                   <div key={key} className="bg-[hsl(var(--background))] border border-[hsl(var(--border))] rounded-xl p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold px-2 py-0.5 rounded-full" style={{background:role.color+'22',color:role.color}}>{role.label}</span>
-                        <span className="text-xs text-[hsl(var(--muted-foreground))]">{users.filter(u=>u.role===key).length} {fa?'کاربر':'users'}</span>
-                      </div>
-                      <span className="text-xs text-[hsl(var(--muted-foreground))]">{role.perms.length}/{Object.keys(ALL_PERMS).length}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {role.perms.length===0?<span className="text-xs text-[hsl(var(--muted-foreground))]">{fa?'سفارشی':'Custom'}</span>
-                        :role.perms.map(p=><span key={p} className="text-[10px] bg-[hsl(var(--secondary))] border border-[hsl(var(--border))] rounded px-1.5 py-0.5">{ALL_PERMS[p]?.label}</span>)}
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold px-2 py-0.5 rounded-full" style={{background:role.color+'22',color:role.color}}>{fa?role.labelFa:role.labelEn}</span>
+                      <span className="text-xs text-[hsl(var(--muted-foreground))]">{users.filter(u=>u.role?.name===key).length} {fa?'کاربر':'users'}</span>
                     </div>
                   </div>
                 ))}
@@ -565,7 +600,7 @@ export default function SettingsPage() {
 
           {tab==='company' && <CompanyInfoTab fa={fa}/>}
 
-          {tab==='admin' && (
+          {tab==='admin' && isSysAdmin && (
             <div className="space-y-5">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h2 className="font-semibold text-lg">{fa?'مدیریت سیستم':'System Admin'}</h2>
@@ -574,7 +609,7 @@ export default function SettingsPage() {
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[{l:fa?'شرکت‌ها':'Companies',v:companies.length,c:'#3b82f6'},{l:fa?'فعال':'Active',v:companies.filter(c=>c.active).length,c:'#10b981'},{l:fa?'کاربران':'Users',v:companies.reduce((s,c)=>s+c.users,0),c:'#8b5cf6'},{l:fa?'کشورها':'Countries',v:new Set(companies.map(c=>c.country)).size,c:'#f59e0b'}].map((s,i)=>(
+                {[{l:fa?'شرکت‌ها':'Companies',v:companies.length,c:'#3b82f6'},{l:fa?'فعال':'Active',v:companies.filter(c=>c.isActive).length,c:'#10b981'},{l:fa?'کاربران':'Users',v:companies.reduce((s,c)=>s+(c._count?.users||0),0),c:'#8b5cf6'},{l:fa?'کشورها':'Countries',v:new Set(companies.map(c=>c.country)).size,c:'#f59e0b'}].map((s,i)=>(
                   <div key={i} className="bg-[hsl(var(--background))] border border-[hsl(var(--border))] rounded-xl p-4 text-center">
                     <div className="text-2xl font-bold" style={{color:s.c}}>{s.v}</div>
                     <div className="text-xs text-[hsl(var(--muted-foreground))]">{s.l}</div>
@@ -585,6 +620,9 @@ export default function SettingsPage() {
                 <div className="p-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))] flex items-center justify-between">
                   <h3 className="font-semibold text-sm">{fa?'لیست شرکت‌ها':'Companies'}</h3>
                 </div>
+                {companiesLoading ? (
+                  <div className="p-8 text-center text-[hsl(var(--muted-foreground))]">{fa?'در حال بارگذاری…':'Loading…'}</div>
+                ) : (
                 <div className="divide-y divide-[hsl(var(--border))]">
                   {companies.map(c=>(
                     <div key={c.id} className="flex items-center gap-3 p-4">
@@ -592,20 +630,19 @@ export default function SettingsPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm">{c.name}</span>
-                          <span className="text-[10px] font-mono bg-[hsl(var(--secondary))] px-1.5 py-0.5 rounded">{c.code}</span>
                         </div>
-                        <div className="text-xs text-[hsl(var(--muted-foreground))]">{c.country} | {c.users} {fa?'کاربر':'users'} | {c.type}</div>
+                        <div className="text-xs text-[hsl(var(--muted-foreground))]">{c.country} | {c._count?.users||0} {fa?'کاربر':'users'}</div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className={'text-[10px] px-1.5 py-0.5 rounded-full '+(c.active?'bg-green-500/10 text-green-500':'bg-red-500/10 text-red-400')}>
-                          {c.active?(fa?'فعال':'Active'):(fa?'غیرفعال':'Inactive')}
+                        <span className={'text-[10px] px-1.5 py-0.5 rounded-full '+(c.isActive?'bg-green-500/10 text-green-500':'bg-red-500/10 text-red-400')}>
+                          {c.isActive?(fa?'فعال':'Active'):(fa?'غیرفعال':'Inactive')}
                         </span>
-                        <button onClick={()=>toast('info', fa?'ورود به: '+c.name:'Login: '+c.name)} className="text-xs px-2 py-1 bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary))] rounded-lg">{fa?'ورود':'Login'}</button>
-                        <button onClick={()=>setCompanies(cs=>cs.map(x=>x.id===c.id?{...x,active:!x.active}:x))} className="text-xs px-2 py-1 border border-[hsl(var(--border))] rounded-lg">{c.active?(fa?'تعلیق':'Suspend'):(fa?'فعال':'Activate')}</button>
+                        <button onClick={()=>handleToggleCompany(c.id)} className="text-xs px-2 py-1 border border-[hsl(var(--border))] rounded-lg">{c.isActive?(fa?'تعلیق':'Suspend'):(fa?'فعال':'Activate')}</button>
                       </div>
                     </div>
                   ))}
                 </div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[{icon:'📊',l:fa?'گزارش سیستم':'Report',c:'#3b82f6'},{icon:'💾',l:fa?'بکاپ':'Backup',c:'#10b981'},{icon:'📋',l:fa?'لاگ سیستم':'Logs',c:'#06b6d4'},{icon:'⚙️',l:fa?'تنظیمات':'Config',c:'#8b5cf6'},{icon:'📧',l:fa?'ارسال انبوه':'Mass Email',c:'#f59e0b'},{icon:'🔄',l:fa?'ریست کش':'Clear Cache',c:'#ef4444'}].map((a,i)=>(
@@ -626,8 +663,8 @@ export default function SettingsPage() {
 
         </div>
       </div>
-      {showAddUser && <AddUserModal fa={fa} onClose={()=>setShowAddUser(false)} onSave={u=>{setUsers(us=>[...us,u]);setShowAddUser(false);toast('success', fa?'کاربر اضافه شد':'User added');}}/>}
-      {showAddCompany && <AddCompanyModal fa={fa} onClose={()=>setShowAddCompany(false)} onSave={c=>{setCompanies(cs=>[...cs,c]);setShowAddCompany(false);toast('success', fa?'شرکت ایجاد شد':'Company created');}}/>}
+      {showAddUser && <AddUserModal fa={fa} saving={addingUser} onClose={()=>setShowAddUser(false)} onSave={handleAddUser}/>}
+      {showAddCompany && <AddCompanyModal fa={fa} saving={addingCompany} onClose={()=>setShowAddCompany(false)} onSave={handleAddCompany}/>}
     </div>
   );
 }

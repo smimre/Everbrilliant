@@ -20,4 +20,15 @@ export const authService = {
     api.post<{ message: string }>('/auth/reset-password', { token, password }),
   getCompany: () => api.get<any>('/auth/company'),
   updateCompany: (dto: Record<string, any>) => api.patch<any>('/auth/company', dto),
+
+  getCompanyUsers: () => api.get<any[]>('/auth/users'),
+  createCompanyUser: (dto: { name: string; phone: string; title?: string; department?: string; role?: string }) =>
+    api.post<any>('/auth/users', dto),
+  toggleCompanyUser: (id: number) => api.patch<any>(`/auth/users/${id}/toggle`),
+  deleteCompanyUser: (id: number) => api.delete<any>(`/auth/users/${id}`),
+
+  listPlatformCompanies: () => api.get<any[]>('/auth/platform/companies'),
+  createPlatformCompany: (dto: { name: string; phone?: string; country?: string; adminName: string; adminPhone: string }) =>
+    api.post<any>('/auth/platform/companies', dto),
+  togglePlatformCompany: (id: number) => api.patch<any>(`/auth/platform/companies/${id}/toggle`),
 };
