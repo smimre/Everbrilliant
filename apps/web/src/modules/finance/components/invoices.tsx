@@ -1,8 +1,12 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
 import { exportInvoicePDF } from '@/lib/export-pdf';
+import { useInvoices, useInvoiceStats } from '@/hooks/use-finance';
+import { Pagination } from '@/components/ui/pagination';
 import { downloadCsv } from '@/lib/export-csv';
+
+const PAGE_SIZE = 100; // backend caps limit at 100/request
 
 // ── Types ─────────────────────────────────────────────────────
 interface InvoiceItem {
@@ -70,23 +74,69 @@ const IRAN_VAT_RATE = 9;
 const IRAN_TOL_RATE = 1;
 const UAE_VAT_RATE = 5;
 
+// Maps the API's finance/invoices response (Prisma Invoice + seller/buyerCompany)
+// into this component's local display shape. Direction (sale/purchase) is already
+// filtered server-side via the `type` query param, so it's passed through rather
+// than re-derived per row.
+function mapApiInvoices(apiData: any, isPurchase?: boolean): Invoice[] {
+  const rows: any[] = apiData?.data ?? [];
+  return rows.map((r): Invoice => {
+    const vat = Number(r.vatAmount) || 0;
+    const tol = Number(r.tolAmount) || 0;
+    const tax = Number(r.taxAmount) || 0;
+    return {
+      id: r.id,
+      no: r.invoiceNo || r.id,
+      type: isPurchase ? 'purchase' : 'sale',
+      country: 'IR',
+      invoiceType: (r.invoiceType || 'TYPE1').toLowerCase() as Invoice['invoiceType'],
+      status: (r.status || 'DRAFT').toLowerCase() as Invoice['status'],
+      issuedAt: r.issuedAt ? String(r.issuedAt).slice(0, 10) : '',
+      dueAt: r.dueAt ? String(r.dueAt).slice(0, 10) : '',
+      sellerName: r.sellerCompany?.name || '',
+      buyerName: r.buyerCompany?.name || '',
+      items: r.items ?? [],
+      subtotal: Number(r.subtotal) || 0,
+      discountTotal: Number(r.discountTotal) || 0,
+      netSubtotal: (Number(r.subtotal) || 0) - (Number(r.discountTotal) || 0),
+      vatAmount: vat,
+      tolAmount: tol,
+      taxTotal: vat + tol + tax,
+      grandTotal: Number(r.total) || 0,
+      taxSerial: r.taxSerial || undefined,
+      currency: (r.currency || 'IRR') as Invoice['currency'],
+      notes: r.note || undefined,
+    };
+  });
+}
+
 interface Props { isPurchase?: boolean; }
 
 export function Invoices({ isPurchase }: Props) {
   const { lang } = useLocaleStore();
   const fa = lang === 'fa';
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
   const [selected, setSelected] = useState<Invoice | null>(null);
   const [showPrint, setShowPrint] = useState<Invoice | null>(null);
+  const [localInvoices, setLocalInvoices] = useState<Invoice[]>([]); // session-local, unsaved "New Invoice" entries
 
-  const filtered = invoices.filter(i => isPurchase ? i.type === 'purchase' : i.type === 'sale');
+  const direction = isPurchase ? 'purchase' : 'sale';
+  const { data: apiData, isLoading } = useInvoices({ page, limit: PAGE_SIZE, type: direction });
+  const { data: statsData } = useInvoiceStats({ type: direction });
+
+  useEffect(() => { setPage(1); }, [isPurchase]);
+
+  const filtered = [...mapApiInvoices(apiData, isPurchase), ...localInvoices];
+  const totalPages = apiData?.totalPages ?? 1;
+  const totalCount = statsData?.total ?? apiData?.total ?? 0;
+  const counts = statsData?.counts ?? {};
 
   const stats = [
-    { icon: '🧾', val: filtered.length, label: fa ? 'کل فاکتورها' : 'Total', color: '#3b82f6' },
-    { icon: '✅', val: filtered.filter(i => i.status === 'paid').length, label: fa ? 'پرداخت شده' : 'Paid', color: '#10b981' },
-    { icon: '⏳', val: filtered.filter(i => ['sent','partial'].includes(i.status)).length, label: fa ? 'در انتظار' : 'Pending', color: '#f59e0b' },
-    { icon: '🔴', val: filtered.filter(i => i.status === 'overdue').length, label: fa ? 'سررسید گذشته' : 'Overdue', color: '#ef4444' },
+    { icon: '🧾', val: totalCount, label: fa ? 'کل فاکتورها' : 'Total', color: '#3b82f6' },
+    { icon: '✅', val: counts.PAID || 0, label: fa ? 'پرداخت شده' : 'Paid', color: '#10b981' },
+    { icon: '⏳', val: (counts.SENT || 0) + (counts.PARTIAL || 0), label: fa ? 'در انتظار' : 'Pending', color: '#f59e0b' },
+    { icon: '🔴', val: counts.OVERDUE || 0, label: fa ? 'سررسید گذشته' : 'Overdue', color: '#ef4444' },
   ];
 
   const statusColors: Record<string,string> = { draft:'#64748b', sent:'#3b82f6', paid:'#10b981', partial:'#f59e0b', overdue:'#ef4444', cancelled:'#94a3b8' };
@@ -103,10 +153,10 @@ export function Invoices({ isPurchase }: Props) {
           <h1 className="text-xl font-bold">
             {isPurchase ? (fa ? '📥 فاکتور خرید' : '📥 Purchase Invoices') : (fa ? '🧾 فاکتورها' : '🧾 Invoices')}
           </h1>
-          <p className="text-sm text-[hsl(var(--muted-foreground))]">{filtered.length} {fa ? 'فاکتور' : 'invoices'}</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))]">{totalCount} {fa ? 'فاکتور' : 'invoices'}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => downloadCsv('/finance/export/invoices', 'invoices.csv', { type: isPurchase ? 'purchase' : 'sale' })}
+          <button onClick={() => downloadCsv('/finance/export/invoices', 'invoices.csv', { type: direction })}
             className="flex items-center gap-2 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium hover:bg-[hsl(var(--muted)/0.5)]">
             📥 {fa ? 'خروجی CSV' : 'Export CSV'}
           </button>
@@ -127,7 +177,9 @@ export function Invoices({ isPurchase }: Props) {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {isLoading ? (
+        <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">{fa ? 'در حال بارگذاری...' : 'Loading...'}</div>
+      ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">
           <div className="text-4xl mb-3">🧾</div>
           <p className="font-medium">{fa ? 'فاکتوری ثبت نشده' : 'No invoices yet'}</p>
@@ -182,8 +234,12 @@ export function Invoices({ isPurchase }: Props) {
         </div>
       )}
 
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage}
+        showInfo total={apiData?.total} limit={PAGE_SIZE}
+      />
+
       {showNew && <NewInvoiceModal lang={lang} isPurchase={isPurchase} onClose={() => setShowNew(false)}
-        onSave={(inv) => { setInvoices([...invoices, inv]); setShowNew(false); }} />}
+        onSave={(inv) => { setLocalInvoices([...localInvoices, inv]); setShowNew(false); }} />}
       {selected && <InvoiceDetailModal invoice={selected} lang={lang} onClose={() => setSelected(null)} onPrint={() => setShowPrint(selected)} />}
       {showPrint && <PrintInvoiceView invoice={showPrint} onClose={() => setShowPrint(null)} />}
     </div>

@@ -104,6 +104,11 @@ enum JournalStatus {
   CANCELLED
 }
 
+enum BookType {
+  LEGAL
+  INTERNAL
+}
+
 enum AccountType {
   ASSET
   LIABILITY
@@ -1006,6 +1011,7 @@ model JournalEntry {
   description   String
   companyId     Int
   status        JournalStatus @default(DRAFT)
+  book          BookType      @default(LEGAL)
   totalDebit    BigInt
   totalCredit   BigInt
   currency      String        @default("IRR")
@@ -1137,10 +1143,12 @@ model InventoryMovement {
 model BankAccount {
   id          String    @id @default(cuid())
   companyId   Int
+  name        String    @default("")
   bankName    String
   accountNo   String
   iban        String?
   currency    String    @default("IRR")
+  type        String    @default("bank")
   balance     BigInt    @default(0)
   isActive    Boolean   @default(true)
   createdAt   DateTime  @default(now())
@@ -1160,6 +1168,7 @@ model BankTransaction {
   balanceAfter  BigInt
   description   String?
   ref           String?
+  category      String?
   date          DateTime
   createdAt     DateTime  @default(now())
 

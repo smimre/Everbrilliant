@@ -17,7 +17,7 @@ export class FinanceCachedService extends FinanceService {
   override async getInvoices(companyId: number, q: any) {
     if (q.search) return super.getInvoices(companyId, q);
     const page = Number(q.page) || 1;
-    const key = this.cache.KEYS.invoices(companyId, page, q.status);
+    const key = this.cache.KEYS.invoices(companyId, page, `${q.status || ''}:${q.type || ''}`);
     return this.cache.getOrSet(key, () => super.getInvoices(companyId, q), this.cache.TTL.SHORT);
   }
 

@@ -1,9 +1,14 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
+import { useJournalEntries, useJournalEntryStats, useAccounts, useCreateJournalEntry } from '@/hooks/use-finance';
+import { Pagination } from '@/components/ui/pagination';
+
+const PAGE_SIZE = 100; // backend caps limit at 100/request
 
 // ── Types ─────────────────────────────────────────────────────
 type BookType = 'legal' | 'real';
+const apiBookOf = (b: BookType): 'LEGAL' | 'INTERNAL' => (b === 'legal' ? 'LEGAL' : 'INTERNAL');
 
 interface Book {
   id: BookType;
@@ -49,29 +54,55 @@ interface JournalEntry {
   description: string;
   ref?: string;
   book: BookType;
-  rows: { account: string; accountName: string; debit: number; credit: number; note?: string }[];
-  status: 'draft' | 'posted' | 'approved';
-  createdBy?: string;
+  totalDebit: number;
+  totalCredit: number;
+  status: 'draft' | 'posted' | 'cancelled';
+}
+
+// Maps the API's journal-entries response into this component's display shape.
+function mapApiEntries(apiData: any, book: BookType): JournalEntry[] {
+  const rows: any[] = apiData?.data ?? [];
+  return rows.map((e): JournalEntry => ({
+    id: e.id,
+    no: e.entryNo || e.id,
+    date: e.date,
+    description: e.description,
+    ref: e.ref,
+    book,
+    totalDebit: Number(e.totalDebit) || 0,
+    totalCredit: Number(e.totalCredit) || 0,
+    status: String(e.status || 'DRAFT').toLowerCase() as JournalEntry['status'],
+  }));
 }
 
 export function DualLedgerSystem() {
   const { lang } = useLocaleStore();
   const fa = lang === 'fa';
   const [activeBook, setActiveBook] = useState<BookType>('legal');
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [tab, setTab] = useState<'journal'|'ledger'|'trial'|'settings'>('journal');
 
   const book = BOOKS.find(b => b.id === activeBook)!;
-  const bookEntries = entries.filter(e => e.book === activeBook);
 
-  const legalEntries = entries.filter(e => e.book === 'legal');
-  const realEntries = entries.filter(e => e.book === 'real');
+  useEffect(() => { setPage(1); }, [activeBook]);
 
-  // محاسبه اختلاف بین دو دفتر
-  const legalTotal = legalEntries.reduce((s, e) => s + e.rows.reduce((rs, r) => rs + r.debit, 0), 0);
-  const realTotal = realEntries.reduce((s, e) => s + e.rows.reduce((rs, r) => rs + r.debit, 0), 0);
+  const { data: legalStats } = useJournalEntryStats({ book: 'LEGAL' });
+  const { data: internalStats } = useJournalEntryStats({ book: 'INTERNAL' });
+  const { data: apiData, isLoading } = useJournalEntries({ page, limit: PAGE_SIZE, book: apiBookOf(activeBook) });
+  const { data: accountsData } = useAccounts({ limit: 2000 });
+  const accounts = accountsData?.data ?? [];
+
+  const bookEntries = mapApiEntries(apiData, activeBook);
+  const activeStats = activeBook === 'legal' ? legalStats : internalStats;
+  const totalCount = activeStats?.count ?? 0;
+  const totalPages = apiData?.totalPages ?? 1;
+
+  const legalCount = legalStats?.count ?? 0;
+  const realCount = internalStats?.count ?? 0;
+  const legalTotal = Number(legalStats?.totalDebit ?? 0);
+  const realTotal = Number(internalStats?.totalDebit ?? 0);
   const diff = realTotal - legalTotal;
 
   return (
@@ -92,32 +123,35 @@ export function DualLedgerSystem() {
 
       {/* Book Selector */}
       <div className="grid grid-cols-2 gap-3">
-        {BOOKS.map(b => (
-          <button key={b.id} onClick={() => setActiveBook(b.id)}
-            className={`rounded-xl border-2 p-4 text-start transition-all ${
-              activeBook === b.id
-                ? 'shadow-lg'
-                : 'border-[hsl(var(--border))] bg-[hsl(var(--secondary))] hover:border-opacity-50'
-            }`}
-            style={activeBook === b.id ? { borderColor: b.color, background: b.color + '08' } : {}}>
-            <div className="flex items-center gap-3 mb-2">
-              <span className="text-2xl">{b.icon}</span>
-              <div>
-                <div className="font-bold text-sm">{fa ? b.labelFa : b.label}</div>
-                <div className="text-xs text-[hsl(var(--muted-foreground))]">{fa ? b.descriptionFa : b.description}</div>
+        {BOOKS.map(b => {
+          const stats = b.id === 'legal' ? legalStats : internalStats;
+          return (
+            <button key={b.id} onClick={() => setActiveBook(b.id)}
+              className={`rounded-xl border-2 p-4 text-start transition-all ${
+                activeBook === b.id
+                  ? 'shadow-lg'
+                  : 'border-[hsl(var(--border))] bg-[hsl(var(--secondary))] hover:border-opacity-50'
+              }`}
+              style={activeBook === b.id ? { borderColor: b.color, background: b.color + '08' } : {}}>
+              <div className="flex items-center gap-3 mb-2">
+                <span className="text-2xl">{b.icon}</span>
+                <div>
+                  <div className="font-bold text-sm">{fa ? b.labelFa : b.label}</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{fa ? b.descriptionFa : b.description}</div>
+                </div>
+                {activeBook === b.id && (
+                  <span className="ms-auto text-xs px-2 py-0.5 rounded-full text-white font-medium" style={{ background: b.color }}>
+                    {fa ? 'فعال' : 'Active'}
+                  </span>
+                )}
               </div>
-              {activeBook === b.id && (
-                <span className="ms-auto text-xs px-2 py-0.5 rounded-full text-white font-medium" style={{ background: b.color }}>
-                  {fa ? 'فعال' : 'Active'}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-3 text-xs text-[hsl(var(--muted-foreground))]">
-              <span>📋 {entries.filter(e => e.book === b.id).length} {fa ? 'سند' : 'entries'}</span>
-              <span>✅ {entries.filter(e => e.book === b.id && e.status === 'posted').length} {fa ? 'ثبت شده' : 'posted'}</span>
-            </div>
-          </button>
-        ))}
+              <div className="flex items-center gap-3 text-xs text-[hsl(var(--muted-foreground))]">
+                <span>📋 {stats?.count ?? 0} {fa ? 'سند' : 'entries'}</span>
+                <span>✅ {stats?.counts?.POSTED ?? 0} {fa ? 'ثبت شده' : 'posted'}</span>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* Warning Banner */}
@@ -149,7 +183,7 @@ export function DualLedgerSystem() {
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-sm text-[hsl(var(--muted-foreground))]">
-              {bookEntries.length} {fa ? 'سند در' : 'entries in'} {fa ? book.labelFa : book.label}
+              {totalCount} {fa ? 'سند در' : 'entries in'} {fa ? book.labelFa : book.label}
             </span>
             <button onClick={() => setShowNew(true)}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-white text-sm font-medium"
@@ -158,7 +192,9 @@ export function DualLedgerSystem() {
             </button>
           </div>
 
-          {bookEntries.length === 0 ? (
+          {isLoading ? (
+            <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">{fa ? 'در حال بارگذاری...' : 'Loading...'}</div>
+          ) : bookEntries.length === 0 ? (
             <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">
               <div className="text-4xl mb-3">{book.icon}</div>
               <p className="font-medium">{fa ? `هنوز سندی در ${book.labelFa} ثبت نشده` : `No entries in ${book.label} yet`}</p>
@@ -167,40 +203,43 @@ export function DualLedgerSystem() {
               </button>
             </div>
           ) : (
-            <div className="rounded-xl border border-[hsl(var(--border))] overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-[hsl(var(--muted)/0.5)]">
-                  <tr>
-                    {[fa?'شماره':'No.', fa?'تاریخ':'Date', fa?'شرح':'Description',
-                      fa?'بدهکار':'Debit', fa?'بستانکار':'Credit', fa?'وضعیت':'Status'].map(h => (
-                      <th key={h} className="text-start px-4 py-3 text-xs font-semibold text-[hsl(var(--muted-foreground))]">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {bookEntries.map(e => {
-                    const totalDr = e.rows.reduce((s, r) => s + r.debit, 0);
-                    const totalCr = e.rows.reduce((s, r) => s + r.credit, 0);
-                    const statusColors = { draft: '#94a3b8', posted: '#10b981', approved: '#3b82f6' };
-                    const statusLabels = { draft: fa?'پیش‌نویس':'Draft', posted: fa?'ثبت شده':'Posted', approved: fa?'تأیید شده':'Approved' };
-                    return (
-                      <tr key={e.id} className="border-t border-[hsl(var(--border)/0.5)] hover:bg-[hsl(var(--muted)/0.3)]">
-                        <td className="px-4 py-3 font-mono font-bold text-xs">{e.no}</td>
-                        <td className="px-4 py-3">{e.date}</td>
-                        <td className="px-4 py-3">{e.description}</td>
-                        <td className="px-4 py-3 text-green-600">{totalDr.toLocaleString('fa-IR')}</td>
-                        <td className="px-4 py-3 text-red-500">{totalCr.toLocaleString('fa-IR')}</td>
-                        <td className="px-4 py-3">
-                          <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: statusColors[e.status]+'20', color: statusColors[e.status] }}>
-                            {statusLabels[e.status]}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <div className="rounded-xl border border-[hsl(var(--border))] overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-[hsl(var(--muted)/0.5)]">
+                    <tr>
+                      {[fa?'شماره':'No.', fa?'تاریخ':'Date', fa?'شرح':'Description',
+                        fa?'بدهکار':'Debit', fa?'بستانکار':'Credit', fa?'وضعیت':'Status'].map(h => (
+                        <th key={h} className="text-start px-4 py-3 text-xs font-semibold text-[hsl(var(--muted-foreground))]">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bookEntries.map(e => {
+                      const statusColors = { draft: '#94a3b8', posted: '#10b981', cancelled: '#ef4444' };
+                      const statusLabels = { draft: fa?'پیش‌نویس':'Draft', posted: fa?'ثبت شده':'Posted', cancelled: fa?'لغو شده':'Cancelled' };
+                      return (
+                        <tr key={e.id} className="border-t border-[hsl(var(--border)/0.5)] hover:bg-[hsl(var(--muted)/0.3)]">
+                          <td className="px-4 py-3 font-mono font-bold text-xs">{e.no}</td>
+                          <td className="px-4 py-3">{e.date}</td>
+                          <td className="px-4 py-3">{e.description}</td>
+                          <td className="px-4 py-3 text-green-600">{e.totalDebit.toLocaleString('fa-IR')}</td>
+                          <td className="px-4 py-3 text-red-500">{e.totalCredit.toLocaleString('fa-IR')}</td>
+                          <td className="px-4 py-3">
+                            <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: statusColors[e.status]+'20', color: statusColors[e.status] }}>
+                              {statusLabels[e.status]}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination page={page} totalPages={totalPages} onPageChange={setPage}
+                showInfo total={apiData?.total} limit={PAGE_SIZE}
+              />
+            </>
           )}
         </div>
       )}
@@ -219,7 +258,7 @@ export function DualLedgerSystem() {
         <div className="space-y-4">
           <div className="rounded-xl border border-[hsl(var(--border))] p-4 bg-[hsl(var(--secondary))]">
             <div className="text-sm font-semibold mb-3">⚖️ {fa ? 'تراز آزمایشی' : 'Trial Balance'} — {fa ? book.labelFa : book.label}</div>
-            {bookEntries.length === 0 ? (
+            {totalCount === 0 ? (
               <div className="text-center py-6 text-[hsl(var(--muted-foreground))] text-sm">{fa ? 'سندی برای تراز وجود ندارد' : 'No entries to balance'}</div>
             ) : (
               <div className="text-center text-green-600 py-4">
@@ -303,8 +342,8 @@ export function DualLedgerSystem() {
           lang={lang}
           bookType={activeBook}
           book={book}
+          accounts={accounts}
           onClose={() => setShowNew(false)}
-          onSave={(entry) => { setEntries([...entries, entry]); setShowNew(false); }}
         />
       )}
 
@@ -312,8 +351,10 @@ export function DualLedgerSystem() {
       {showDiff && (
         <DiffModal
           lang={lang}
-          legalEntries={legalEntries}
-          realEntries={realEntries}
+          legalCount={legalCount}
+          realCount={realCount}
+          legalTotal={legalTotal}
+          realTotal={realTotal}
           diff={diff}
           onClose={() => setShowDiff(false)}
         />
@@ -323,9 +364,9 @@ export function DualLedgerSystem() {
 }
 
 // ── New Entry Modal ───────────────────────────────────────────
-function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
-  lang: string; bookType: BookType; book: Book;
-  onClose: () => void; onSave: (entry: JournalEntry) => void;
+function NewEntryModal({ lang, bookType, book, accounts, onClose }: {
+  lang: string; bookType: BookType; book: Book; accounts: any[];
+  onClose: () => void;
 }) {
   const fa = lang === 'fa';
   const [date, setDate] = useState('');
@@ -335,6 +376,8 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
     { account: '', accountName: '', debit: 0, credit: 0, note: '' },
     { account: '', accountName: '', debit: 0, credit: 0, note: '' },
   ]);
+  const [error, setError] = useState('');
+  const createEntry = useCreateJournalEntry();
 
   const totalDr = rows.reduce((s, r) => s + (Number(r.debit) || 0), 0);
   const totalCr = rows.reduce((s, r) => s + (Number(r.credit) || 0), 0);
@@ -342,14 +385,31 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
   const inp = "w-full px-2 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-1 focus:ring-[hsl(var(--primary)/0.3)]";
 
   const handleSave = (status: 'draft' | 'posted') => {
-    const entry: JournalEntry = {
-      id: String(Date.now()),
-      no: `${bookType === 'legal' ? 'L' : 'R'}-${String(Date.now()).slice(-6)}`,
-      date, description: desc, ref, book: bookType,
-      rows: rows.map(r => ({ ...r, debit: Number(r.debit), credit: Number(r.credit) })),
-      status,
-    };
-    onSave(entry);
+    setError('');
+    const activeRows = rows.filter(r => (Number(r.debit) || 0) > 0 || (Number(r.credit) || 0) > 0);
+    const lines: any[] = [];
+    for (const r of activeRows) {
+      const acc = accounts.find(a => a.code === r.account.trim());
+      if (!acc) {
+        setError(fa ? `حساب با کد "${r.account}" پیدا نشد` : `Account with code "${r.account}" not found`);
+        return;
+      }
+      const debit = Number(r.debit) || 0;
+      const credit = Number(r.credit) || 0;
+      lines.push(debit > 0
+        ? { debitAccountId: acc.id, debit, description: r.note || undefined }
+        : { creditAccountId: acc.id, credit, description: r.note || undefined });
+    }
+    if (!date || !desc) {
+      setError(fa ? 'تاریخ و شرح سند الزامی است' : 'Date and description are required');
+      return;
+    }
+    createEntry.mutate({
+      date, description: desc, ref: ref || undefined,
+      totalDebit: totalDr, totalCredit: totalCr,
+      currency: 'IRR', status: status.toUpperCase(), book: apiBookOf(bookType),
+      lines,
+    }, { onSuccess: onClose });
   };
 
   return (
@@ -367,7 +427,7 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
         <div className="grid grid-cols-3 gap-3 mb-4">
           <div>
             <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">📅 {fa?'تاریخ *':'Date *'}</label>
-            <input value={date} onChange={e => setDate(e.target.value)} className={inp} placeholder="1403/06/15" />
+            <input value={date} onChange={e => setDate(e.target.value)} className={inp} placeholder="2026-07-03" />
           </div>
           <div className="col-span-2">
             <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'شرح سند *':'Description *'}</label>
@@ -388,8 +448,15 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
             <tbody>
               {rows.map((row, i) => (
                 <tr key={i} className="border-t border-[hsl(var(--border)/0.5)]">
-                  <td className="px-2 py-1"><input value={row.account} onChange={e => { const r=[...rows];r[i].account=e.target.value;setRows(r); }} className={inp+" w-20"} placeholder="1100" /></td>
-                  <td className="px-2 py-1"><input value={row.accountName} onChange={e => { const r=[...rows];r[i].accountName=e.target.value;setRows(r); }} className={inp+" min-w-[120px]"} /></td>
+                  <td className="px-2 py-1">
+                    <input value={row.account} onChange={e => {
+                      const r = [...rows]; r[i].account = e.target.value;
+                      const match = accounts.find(a => a.code === e.target.value.trim());
+                      r[i].accountName = match ? (fa ? (match.nameFa || match.name) : match.name) : '';
+                      setRows(r);
+                    }} className={inp+" w-24"} placeholder="11.10.05" list="ledger-account-codes" />
+                  </td>
+                  <td className="px-2 py-1"><input value={row.accountName} readOnly className={inp+" min-w-[120px] bg-[hsl(var(--muted)/0.3)]"} placeholder={fa?'(از کد حساب)':'(from account code)'} /></td>
                   <td className="px-2 py-1"><input value={row.note||''} onChange={e => { const r=[...rows];r[i].note=e.target.value;setRows(r); }} className={inp} /></td>
                   <td className="px-2 py-1">
                     <input type="number" value={row.debit||''} onChange={e => { const r=[...rows];r[i].debit=Number(e.target.value);r[i].credit=0;setRows(r); }} className={inp+" w-28 text-green-600"} />
@@ -412,6 +479,9 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
               </tr>
             </tfoot>
           </table>
+          <datalist id="ledger-account-codes">
+            {accounts.map(a => <option key={a.id} value={a.code}>{a.nameFa || a.name}</option>)}
+          </datalist>
         </div>
 
         <button onClick={() => setRows([...rows, { account:'', accountName:'', debit:0, credit:0, note:'' }])}
@@ -425,15 +495,21 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
           </div>
         )}
 
+        {error && (
+          <div className="rounded-lg bg-red-500/10 border border-red-500/30 p-3 text-xs text-red-500 mb-3">
+            ⚠️ {error}
+          </div>
+        )}
+
         <div className="flex gap-3">
           <button onClick={onClose} className="flex-1 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa?'انصراف':'Cancel'}</button>
-          <button onClick={() => handleSave('draft')} className="px-4 py-2 rounded-lg border text-sm" style={{ borderColor: book.color, color: book.color }}>
+          <button onClick={() => handleSave('draft')} disabled={createEntry.isPending} className="px-4 py-2 rounded-lg border text-sm disabled:opacity-50" style={{ borderColor: book.color, color: book.color }}>
             💾 {fa?'پیش‌نویس':'Draft'}
           </button>
-          <button onClick={() => handleSave('posted')} disabled={!balanced}
+          <button onClick={() => handleSave('posted')} disabled={!balanced || createEntry.isPending}
             className="flex-1 px-4 py-2 rounded-lg text-white text-sm font-medium disabled:opacity-50"
             style={{ background: balanced ? book.color : undefined }}>
-            ✅ {fa?'ثبت سند':'Post Entry'}
+            ✅ {createEntry.isPending ? (fa?'در حال ثبت...':'Saving...') : (fa?'ثبت سند':'Post Entry')}
           </button>
         </div>
       </div>
@@ -442,12 +518,10 @@ function NewEntryModal({ lang, bookType, book, onClose, onSave }: {
 }
 
 // ── Diff Modal ────────────────────────────────────────────────
-function DiffModal({ lang, legalEntries, realEntries, diff, onClose }: {
-  lang: string; legalEntries: JournalEntry[]; realEntries: JournalEntry[]; diff: number; onClose: () => void;
+function DiffModal({ lang, legalCount, realCount, legalTotal, realTotal, diff, onClose }: {
+  lang: string; legalCount: number; realCount: number; legalTotal: number; realTotal: number; diff: number; onClose: () => void;
 }) {
   const fa = lang === 'fa';
-  const legalTotal = legalEntries.reduce((s, e) => s + e.rows.reduce((rs, r) => rs + r.debit, 0), 0);
-  const realTotal = realEntries.reduce((s, e) => s + e.rows.reduce((rs, r) => rs + r.debit, 0), 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -462,13 +536,13 @@ function DiffModal({ lang, legalEntries, realEntries, diff, onClose }: {
             <div className="text-2xl mb-2">⚖️</div>
             <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{fa?'دفتر قانونی':'Legal Book'}</div>
             <div className="text-lg font-bold text-blue-600">{legalTotal.toLocaleString('fa-IR')}</div>
-            <div className="text-xs text-[hsl(var(--muted-foreground))] mt-1">{legalEntries.length} {fa?'سند':'entries'}</div>
+            <div className="text-xs text-[hsl(var(--muted-foreground))] mt-1">{legalCount} {fa?'سند':'entries'}</div>
           </div>
           <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-4 text-center">
             <div className="text-2xl mb-2">🔒</div>
             <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">{fa?'دفتر واقعی':'Internal Book'}</div>
             <div className="text-lg font-bold text-purple-600">{realTotal.toLocaleString('fa-IR')}</div>
-            <div className="text-xs text-[hsl(var(--muted-foreground))] mt-1">{realEntries.length} {fa?'سند':'entries'}</div>
+            <div className="text-xs text-[hsl(var(--muted-foreground))] mt-1">{realCount} {fa?'سند':'entries'}</div>
           </div>
         </div>
 
@@ -489,11 +563,11 @@ function DiffModal({ lang, legalEntries, realEntries, diff, onClose }: {
 
         <div className="mt-4 space-y-2">
           <div className="text-xs font-semibold text-[hsl(var(--muted-foreground))] mb-2">📋 {fa?'تفاوت‌های کلیدی':'Key Differences'}</div>
-          {diff === 0 && legalEntries.length === realEntries.length ? (
+          {diff === 0 && legalCount === realCount ? (
             <div className="text-sm text-center text-[hsl(var(--muted-foreground))] py-4">{fa?'تفاوتی وجود ندارد':'No differences found'}</div>
           ) : (
             <div className="text-xs text-amber-600 bg-amber-500/5 rounded-lg p-3">
-              {fa ? `دفتر واقعی ${realEntries.length} سند دارد ولی دفتر قانونی ${legalEntries.length} سند دارد.` : `Internal book has ${realEntries.length} entries vs ${legalEntries.length} in legal book.`}
+              {fa ? `دفتر واقعی ${realCount} سند دارد ولی دفتر قانونی ${legalCount} سند دارد.` : `Internal book has ${realCount} entries vs ${legalCount} in legal book.`}
             </div>
           )}
         </div>

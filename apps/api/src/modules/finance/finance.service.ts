@@ -25,15 +25,28 @@ export class FinanceService {
   }
 
   // ── Invoices ──────────────────────────────
+  // type: 'sale' restricts to companyId as seller, 'purchase' to companyId as buyer,
+  // omitted matches either direction (kept in a separate AND branch so it never
+  // collides with the search OR below).
+  private invoiceWhere(companyId: number, query: any): Prisma.InvoiceWhereInput {
+    const direction: Prisma.InvoiceWhereInput =
+      query.type === 'sale' ? { sellerCompanyId: companyId } :
+      query.type === 'purchase' ? { buyerCompanyId: companyId } :
+      { OR: [{ sellerCompanyId: companyId }, { buyerCompanyId: companyId }] };
+
+    return {
+      AND: [
+        direction,
+        ...(query.status ? [{ status: query.status.toUpperCase() } as Prisma.InvoiceWhereInput] : []),
+        ...(query.search ? [{ id: { contains: query.search, mode: 'insensitive' as const } } as Prisma.InvoiceWhereInput] : []),
+        ...(query.isProforma !== undefined ? [{ isProforma: query.isProforma === 'true' } as Prisma.InvoiceWhereInput] : []),
+      ],
+    };
+  }
+
   async getInvoices(companyId: number, query: any) {
     const { skip, take, page, limit } = this.paginate(query);
-    const where: Prisma.InvoiceWhereInput = {
-      OR: [{ sellerCompanyId: companyId }, { buyerCompanyId: companyId }],
-      ...(query.status && { status: query.status.toUpperCase() }),
-      ...(query.search && {
-        OR: [{ id: { contains: query.search, mode: 'insensitive' } }],
-      }),
-    };
+    const where = this.invoiceWhere(companyId, query);
 
     const [data, total] = await Promise.all([
       this.prisma.invoice.findMany({
@@ -47,6 +60,15 @@ export class FinanceService {
       this.prisma.invoice.count({ where }),
     ]);
     return this.paginatedResponse(data, total, page, limit);
+  }
+
+  async getInvoiceStats(companyId: number, query: any) {
+    const where = this.invoiceWhere(companyId, { type: query.type });
+    const groups = await this.prisma.invoice.groupBy({ by: ['status'], where, _count: true });
+    const counts: Record<string, number> = {};
+    let total = 0;
+    for (const g of groups) { counts[g.status] = g._count; total += g._count; }
+    return { total, counts };
   }
 
   async getInvoice(companyId: number, id: string) {
@@ -237,11 +259,16 @@ export class FinanceService {
     return JSON.parse(JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x)));
   }
 
+  // Chart of accounts is rendered as a tree client-side, which can't be split
+  // across pages without breaking parent/child links — so this allows a much
+  // higher limit than the generic paginate() cap (still bounded, not "no limit").
   async getAccounts(companyId: number, query: any) {
-    const { skip, take, page, limit } = this.paginate(query);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(2000, Math.max(1, Number(query.limit) || 20));
+    const skip = (page - 1) * limit;
     const where: any = { companyId, isActive: true, ...(query.type && { type: query.type }) };
     const [data, total] = await Promise.all([
-      this.prisma.account.findMany({ where, skip, take, orderBy: [{ type: 'asc' }, { code: 'asc' }] }),
+      this.prisma.account.findMany({ where, skip, take: limit, orderBy: [{ type: 'asc' }, { code: 'asc' }] }),
       this.prisma.account.count({ where }),
     ]);
     return this.ser(await this.paginatedResponse(data, total, page, limit));
@@ -263,14 +290,116 @@ export class FinanceService {
     return this.ser(account);
   }
 
+  // General ledger for a single account: every journal line that touches it,
+  // in chronological order, with a running balance. Paginated with a SQL
+  // window function (not skip/take + client math) because the running
+  // balance must stay correct across page boundaries — some accounts
+  // (e.g. the main bank account) have 9000+ lines.
+  async getAccountLedger(companyId: number, accountId: number, query: any) {
+    const account = await this.prisma.account.findFirst({ where: { id: accountId, companyId } });
+    if (!account) throw new NotFoundException('Account not found');
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(500, Math.max(1, Number(query.limit) || 100));
+    const skip = (page - 1) * limit;
+    const sign = (account.type === 'ASSET' || account.type === 'EXPENSE') ? 1 : -1;
+    const from: string | undefined = query.from || undefined;
+    const to: string | undefined = query.to || undefined;
+
+    const dateFilter =
+      from && to ? Prisma.sql`AND je.date BETWEEN ${from} AND ${to}` :
+      from ? Prisma.sql`AND je.date >= ${from}` :
+      to ? Prisma.sql`AND je.date <= ${to}` :
+      Prisma.empty;
+
+    const rows: any[] = await this.prisma.$queryRaw`
+      SELECT * FROM (
+        SELECT
+          jl.id, jl.description, jl.debit, jl.credit,
+          je.date, je."entryNo", je.ref, je.description AS "entryDescription", je.status,
+          SUM((jl.debit - jl.credit) * ${sign}) OVER (ORDER BY je.date ASC, je."entryNo" ASC, jl.id ASC) AS "runningDelta"
+        FROM journal_lines jl
+        JOIN journal_entries je ON je.id = jl."entryId"
+        WHERE (jl."debitAccountId" = ${accountId} OR jl."creditAccountId" = ${accountId})
+          AND je."companyId" = ${companyId}
+          ${dateFilter}
+        ORDER BY je.date ASC, je."entryNo" ASC, jl.id ASC
+      ) sub
+      OFFSET ${skip} LIMIT ${limit}
+    `;
+
+    const totals: any[] = await this.prisma.$queryRaw`
+      SELECT COUNT(*)::int AS count,
+        COALESCE(SUM(jl.debit),0)::bigint AS "totalDebit",
+        COALESCE(SUM(jl.credit),0)::bigint AS "totalCredit"
+      FROM journal_lines jl
+      JOIN journal_entries je ON je.id = jl."entryId"
+      WHERE (jl."debitAccountId" = ${accountId} OR jl."creditAccountId" = ${accountId})
+        AND je."companyId" = ${companyId}
+        ${dateFilter}
+    `;
+    const total = totals[0]?.count ?? 0;
+    const totalDebit = Number(totals[0]?.totalDebit ?? 0);
+    const totalCredit = Number(totals[0]?.totalCredit ?? 0);
+
+    // Opening balance = account's base balance plus everything strictly before `from`.
+    let openingBalance = Number(account.balance);
+    if (from) {
+      const prior: any[] = await this.prisma.$queryRaw`
+        SELECT COALESCE(SUM(jl.debit),0)::bigint AS "priorDebit", COALESCE(SUM(jl.credit),0)::bigint AS "priorCredit"
+        FROM journal_lines jl
+        JOIN journal_entries je ON je.id = jl."entryId"
+        WHERE (jl."debitAccountId" = ${accountId} OR jl."creditAccountId" = ${accountId})
+          AND je."companyId" = ${companyId}
+          AND je.date < ${from}
+      `;
+      const priorDebit = Number(prior[0]?.priorDebit ?? 0);
+      const priorCredit = Number(prior[0]?.priorCredit ?? 0);
+      openingBalance += (priorDebit - priorCredit) * sign;
+    }
+    const closingBalance = openingBalance + (totalDebit - totalCredit) * sign;
+
+    return this.ser({
+      account: { id: account.id, code: account.code, name: account.name, nameFa: account.nameFa, type: account.type },
+      openingBalance,
+      closingBalance,
+      totalDebit,
+      totalCredit,
+      data: rows.map(r => ({ ...r, balance: openingBalance + Number(r.runningDelta) })),
+      total, page, limit, totalPages: Math.ceil(total / limit),
+    });
+  }
+
   async getJournalEntries(companyId: number, query: any) {
     const { skip, take, page, limit } = this.paginate(query);
-    const where: any = { companyId, ...(query.status && { status: query.status }) };
+    const where: any = {
+      companyId,
+      ...(query.status && { status: query.status }),
+      ...(query.book && { book: query.book }),
+    };
     const [data, total] = await Promise.all([
       this.prisma.journalEntry.findMany({ where, skip, take, orderBy: { date: 'desc' }, include: { lines: true } }),
       this.prisma.journalEntry.count({ where }),
     ]);
     return this.ser(await this.paginatedResponse(data, total, page, limit));
+  }
+
+  async getJournalEntryStats(companyId: number, query: any) {
+    const where: any = { companyId, ...(query.book && { book: query.book }) };
+    const groups = await this.prisma.journalEntry.groupBy({
+      by: ['status'], where, _count: true, _sum: { totalDebit: true, totalCredit: true },
+    });
+    let count = 0;
+    let totalDebit = BigInt(0);
+    let totalCredit = BigInt(0);
+    const counts: Record<string, number> = {};
+    for (const g of groups) {
+      counts[g.status] = g._count;
+      count += g._count;
+      totalDebit += g._sum.totalDebit ?? BigInt(0);
+      totalCredit += g._sum.totalCredit ?? BigInt(0);
+    }
+    return this.ser({ count, totalDebit, totalCredit, counts });
   }
 
   async createJournalEntry(companyId: number, userId: number, dto: any) {
@@ -286,6 +415,7 @@ export class FinanceService {
         currency: dto.currency || 'IRR',
         source: dto.source,
         status: dto.status || 'DRAFT',
+        book: dto.book === 'INTERNAL' ? 'INTERNAL' : 'LEGAL',
         lines: dto.lines ? {
           create: dto.lines.map((l: any) => ({
             debitAccountId: l.debitAccountId ?? null,
@@ -468,6 +598,120 @@ export class FinanceService {
     return this.ser({ accounts: rows, totalDebit: sumDebit, totalCredit: sumCredit, isBalanced: sumDebit === sumCredit });
   }
 
+  // ── Treasury: bank accounts ────────────────────────────
+  async getBankAccounts(companyId: number) {
+    const accounts = await this.prisma.bankAccount.findMany({
+      where: { companyId, isActive: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return this.ser(accounts);
+  }
+
+  async createBankAccount(companyId: number, dto: any) {
+    const account = await this.prisma.bankAccount.create({
+      data: {
+        companyId,
+        name: dto.name || dto.bankName || '',
+        bankName: dto.bankName || '',
+        accountNo: dto.accountNo || '',
+        iban: dto.iban || null,
+        currency: dto.currency || 'IRR',
+        type: dto.type || 'bank',
+        balance: BigInt(dto.balance ?? 0),
+      },
+    });
+    return this.ser(account);
+  }
+
+  // ── Treasury: transactions ─────────────────────────────
+  async getBankTransactions(companyId: number, query: any) {
+    const { skip, take, page, limit } = this.paginate(query);
+    const where: any = {
+      account: { companyId },
+      ...(query.accountId && { accountId: query.accountId }),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.bankTransaction.findMany({ where, skip, take, orderBy: { date: 'desc' } }),
+      this.prisma.bankTransaction.count({ where }),
+    ]);
+    return this.ser(await this.paginatedResponse(data, total, page, limit));
+  }
+
+  // Updates the account's balance atomically with the transaction, storing
+  // a balanceAfter snapshot (this is a forward-appending cashbook, not a
+  // historical import, so a running balance can be maintained at write time
+  // instead of recomputed with a window function like the GL ledger).
+  async createBankTransaction(companyId: number, dto: any) {
+    const account = await this.prisma.bankAccount.findFirst({ where: { id: dto.accountId, companyId } });
+    if (!account) throw new NotFoundException('Account not found');
+
+    const amount = BigInt(dto.amount ?? 0);
+    if (amount <= BigInt(0)) throw new BadRequestException('Amount must be positive');
+    const delta = dto.type === 'IN' ? amount : -amount;
+    const newBalance = account.balance + delta;
+
+    const [txn] = await this.prisma.$transaction([
+      this.prisma.bankTransaction.create({
+        data: {
+          accountId: account.id,
+          type: dto.type === 'IN' ? 'IN' : 'OUT',
+          amount,
+          balanceAfter: newBalance,
+          description: dto.description,
+          ref: dto.ref,
+          category: dto.category,
+          date: new Date(dto.date),
+        },
+      }),
+      this.prisma.bankAccount.update({ where: { id: account.id }, data: { balance: newBalance } }),
+    ]);
+    return this.ser(txn);
+  }
+
+  // ── Checks ──────────────────────────────────────────────
+  async getChecks(companyId: number, query: any) {
+    const where: any = { companyId, ...(query.type && { type: query.type }) };
+    const checks = await this.prisma.check.findMany({
+      where, orderBy: { dueDate: 'asc' },
+      include: { account: { select: { bankName: true, name: true } } },
+    });
+    return this.ser(checks);
+  }
+
+  async createCheck(companyId: number, dto: any) {
+    const account = await this.prisma.bankAccount.findFirst({ where: { id: dto.accountId, companyId } });
+    if (!account) throw new NotFoundException('Account not found');
+    const check = await this.prisma.check.create({
+      data: {
+        companyId,
+        accountId: account.id,
+        checkNo: dto.checkNo,
+        amount: BigInt(dto.amount ?? 0),
+        currency: dto.currency || 'IRR',
+        dueDate: dto.dueDate,
+        payee: dto.payee,
+        type: dto.type === 'recv' ? 'recv' : 'issued',
+        status: 'pending',
+        note: dto.note,
+      },
+      include: { account: { select: { bankName: true, name: true } } },
+    });
+    return this.ser(check);
+  }
+
+  async updateCheckStatus(companyId: number, id: string, status: string) {
+    const check = await this.prisma.check.findFirst({ where: { id, companyId } });
+    if (!check) throw new NotFoundException('Check not found');
+    const data: any = { status };
+    if (status === 'passed') data.clearedAt = new Date();
+    if (status === 'bounced') data.bouncedAt = new Date();
+    const updated = await this.prisma.check.update({
+      where: { id }, data,
+      include: { account: { select: { bankName: true, name: true } } },
+    });
+    return this.ser(updated);
+  }
+
   // ── Data export (CSV) ────────────────────
 
   private toCsv(rows: Record<string, any>[]): string {
@@ -482,10 +726,7 @@ export class FinanceService {
   }
 
   async exportInvoicesCsv(companyId: number, query: any) {
-    const where: Prisma.InvoiceWhereInput = {
-      OR: [{ sellerCompanyId: companyId }, { buyerCompanyId: companyId }],
-      ...(query.status && { status: query.status.toUpperCase() }),
-    };
+    const where = this.invoiceWhere(companyId, query);
     const invoices = await this.prisma.invoice.findMany({
       where, orderBy: { createdAt: 'desc' },
       select: { id: true, invoiceNo: true, status: true, isProforma: true, currency: true, total: true, paid: true, remaining: true, issuedAt: true, dueAt: true },

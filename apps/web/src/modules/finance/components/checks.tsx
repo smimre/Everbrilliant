@@ -1,34 +1,25 @@
 'use client';
 import { useState } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
-
-interface Check {
-  id: string;
-  type: 'recv' | 'issued';
-  checkNo: string;
-  bankName: string;
-  amount: number;
-  currency: string;
-  dueDate: string;
-  payee: string;
-  status: 'pending' | 'passed' | 'bounced' | 'transferred';
-  notes?: string;
-}
+import { useChecks, useCreateCheck, useUpdateCheckStatus, useBankAccounts } from '@/hooks/use-finance';
 
 export function Checks() {
   const { lang } = useLocaleStore();
   const fa = lang === 'fa';
-  const [checks, setChecks] = useState<Check[]>([]);
   const [tab, setTab] = useState<'recv'|'issued'>('recv');
   const [showNew, setShowNew] = useState(false);
   const inp = "w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary)/0.3)]";
 
-  const recvChecks = checks.filter(c => c.type === 'recv');
-  const issuedChecks = checks.filter(c => c.type === 'issued');
-  const displayed = tab === 'recv' ? recvChecks : issuedChecks;
+  const { data: recvChecks = [], isLoading: recvLoading } = useChecks({ type: 'recv' });
+  const { data: issuedChecks = [], isLoading: issuedLoading } = useChecks({ type: 'issued' });
+  const updateStatus = useUpdateCheckStatus();
 
-  const recvPending = recvChecks.filter(c => c.status === 'pending').reduce((s,c) => s+c.amount, 0);
-  const issuedPending = issuedChecks.filter(c => c.status === 'pending').reduce((s,c) => s+c.amount, 0);
+  const displayed = tab === 'recv' ? recvChecks : issuedChecks;
+  const isLoading = tab === 'recv' ? recvLoading : issuedLoading;
+  const totalCount = recvChecks.length + issuedChecks.length;
+
+  const recvPending = recvChecks.filter((c: any) => c.status === 'pending').reduce((s: number, c: any) => s + Number(c.amount), 0);
+  const issuedPending = issuedChecks.filter((c: any) => c.status === 'pending').reduce((s: number, c: any) => s + Number(c.amount), 0);
 
   const statusColors: Record<string,string> = { pending:'#f59e0b', passed:'#10b981', bounced:'#ef4444', transferred:'#3b82f6' };
   const statusLabels: Record<string,string> = {
@@ -43,7 +34,7 @@ export function Checks() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold">🧾 {fa ? 'مدیریت چک' : 'Check Management'}</h1>
-          <p className="text-sm text-[hsl(var(--muted-foreground))]">{checks.length} {fa ? 'چک' : 'checks'}</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))]">{totalCount} {fa ? 'چک' : 'checks'}</p>
         </div>
         <button onClick={() => setShowNew(true)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium">
           ➕ {fa ? 'ثبت چک' : 'New Check'}
@@ -76,7 +67,9 @@ export function Checks() {
         ))}
       </div>
 
-      {displayed.length === 0 ? (
+      {isLoading ? (
+        <div className="text-center py-12 text-[hsl(var(--muted-foreground))] text-sm">{fa ? 'در حال بارگذاری...' : 'Loading...'}</div>
+      ) : displayed.length === 0 ? (
         <div className="text-center py-12 text-[hsl(var(--muted-foreground))]">
           <div className="text-4xl mb-3">🧾</div>
           <p className="font-medium">{fa ? 'چکی ثبت نشده' : 'No checks'}</p>
@@ -92,11 +85,11 @@ export function Checks() {
               </tr>
             </thead>
             <tbody>
-              {displayed.map(c => (
+              {displayed.map((c: any) => (
                 <tr key={c.id} className="border-t border-[hsl(var(--border))] hover:bg-[hsl(var(--muted)/0.3)]">
                   <td className="px-4 py-3 font-mono font-bold">{c.checkNo}</td>
-                  <td className="px-4 py-3">{c.bankName}</td>
-                  <td className="px-4 py-3 font-bold">{c.amount.toLocaleString('fa-IR')} {c.currency}</td>
+                  <td className="px-4 py-3">{c.account?.name || c.account?.bankName}</td>
+                  <td className="px-4 py-3 font-bold">{Number(c.amount).toLocaleString('fa-IR')} {c.currency}</td>
                   <td className="px-4 py-3">{c.dueDate}</td>
                   <td className="px-4 py-3">{c.payee}</td>
                   <td className="px-4 py-3">
@@ -105,8 +98,10 @@ export function Checks() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    <select className="text-xs px-2 py-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))]">
-                      <option>{fa?'تغییر وضعیت':'Change Status'}</option>
+                    <select value="" onChange={e => { if (e.target.value) updateStatus.mutate({ id: c.id, status: e.target.value }); }}
+                      disabled={updateStatus.isPending}
+                      className="text-xs px-2 py-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] disabled:opacity-50">
+                      <option value="">{fa?'تغییر وضعیت':'Change Status'}</option>
                       <option value="passed">{fa?'وصول شد':'Passed'}</option>
                       <option value="bounced">{fa?'برگشت خورد':'Bounced'}</option>
                       <option value="transferred">{fa?'منتقل شد':'Transferred'}</option>
@@ -119,57 +114,87 @@ export function Checks() {
         </div>
       )}
 
-      {showNew && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-[hsl(var(--secondary))] rounded-2xl border border-[hsl(var(--border))] w-full max-w-md p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-bold text-lg">🧾 {fa ? 'ثبت چک جدید' : 'New Check'}</h2>
-              <button onClick={() => setShowNew(false)} className="text-xl text-[hsl(var(--muted-foreground))]">✕</button>
+      {showNew && <NewCheckModal lang={lang} inp={inp} onClose={() => setShowNew(false)} />}
+    </div>
+  );
+}
+
+function NewCheckModal({ lang, inp, onClose }: { lang: string; inp: string; onClose: () => void }) {
+  const fa = lang === 'fa';
+  const { data: accounts = [] } = useBankAccounts();
+  const createCheck = useCreateCheck();
+  const [form, setForm] = useState({ type: 'recv', checkNo: '', accountId: '', amount: '', dueDate: '', payee: '', note: '' });
+  const [error, setError] = useState('');
+
+  const handleSave = () => {
+    if (!form.checkNo.trim()) { setError(fa ? 'شماره چک الزامی است' : 'Check number is required'); return; }
+    if (!form.accountId) { setError(fa ? 'انتخاب حساب بانکی الزامی است' : 'Please select a bank account'); return; }
+    if (!form.amount || Number(form.amount) <= 0) { setError(fa ? 'مبلغ باید بزرگتر از صفر باشد' : 'Amount must be greater than zero'); return; }
+    if (!form.dueDate) { setError(fa ? 'تاریخ سررسید الزامی است' : 'Due date is required'); return; }
+    createCheck.mutate({
+      type: form.type, checkNo: form.checkNo, accountId: form.accountId,
+      amount: Number(form.amount), dueDate: form.dueDate, payee: form.payee, note: form.note || undefined,
+    }, { onSuccess: onClose, onError: (e: any) => setError(e.message) });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+      <div className="bg-[hsl(var(--secondary))] rounded-2xl border border-[hsl(var(--border))] w-full max-w-md p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="font-bold text-lg">🧾 {fa ? 'ثبت چک جدید' : 'New Check'}</h2>
+          <button onClick={onClose} className="text-xl text-[hsl(var(--muted-foreground))]">✕</button>
+        </div>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'نوع چک':'Type'}</label>
+              <select value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))} className={inp}>
+                <option value="recv">📥 {fa?'دریافتی':'Received'}</option>
+                <option value="issued">📤 {fa?'صادره':'Issued'}</option>
+              </select>
             </div>
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'نوع چک':'Type'}</label>
-                  <select className={inp}>
-                    <option value="recv">📥 {fa?'دریافتی':'Received'}</option>
-                    <option value="issued">📤 {fa?'صادره':'Issued'}</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'شماره چک *':'Check No. *'}</label>
-                  <input className={inp} />
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'نام بانک':'Bank Name'}</label>
-                <input className={inp} placeholder={fa?'بانک ملت، ملی...':'Bank name'} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'مبلغ *':'Amount *'}</label>
-                  <input type="number" className={inp} />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'تاریخ سررسید *':'Due Date *'}</label>
-                  <input className={inp} placeholder="1403/09/01" />
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'ذینفع / پرداخت‌کننده':'Payee / Payer'}</label>
-                <input className={inp} />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'توضیحات':'Notes'}</label>
-                <input className={inp} />
-              </div>
-            </div>
-            <div className="flex gap-3 mt-5">
-              <button onClick={() => setShowNew(false)} className="flex-1 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa?'انصراف':'Cancel'}</button>
-              <button className="flex-1 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium">✅ {fa?'ثبت چک':'Save Check'}</button>
+            <div>
+              <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'شماره چک *':'Check No. *'}</label>
+              <input value={form.checkNo} onChange={e => setForm(f => ({ ...f, checkNo: e.target.value }))} className={inp} />
             </div>
           </div>
+          <div>
+            <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'حساب بانکی *':'Bank Account *'}</label>
+            <select value={form.accountId} onChange={e => setForm(f => ({ ...f, accountId: e.target.value }))} className={inp}>
+              <option value="">{fa?'انتخاب حساب':'Select account'}</option>
+              {accounts.map((a: any) => <option key={a.id} value={a.id}>{a.name || a.bankName} — {a.bankName}</option>)}
+            </select>
+            {accounts.length === 0 && (
+              <p className="text-xs text-amber-600 mt-1">{fa?'ابتدا یک حساب بانکی در خزانه ثبت کنید':'Create a bank account in Treasury first'}</p>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'مبلغ *':'Amount *'}</label>
+              <input type="number" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} className={inp} />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'تاریخ سررسید *':'Due Date *'}</label>
+              <input value={form.dueDate} onChange={e => setForm(f => ({ ...f, dueDate: e.target.value }))} className={inp} placeholder="2026-09-01" />
+            </div>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'ذینفع / پرداخت‌کننده':'Payee / Payer'}</label>
+            <input value={form.payee} onChange={e => setForm(f => ({ ...f, payee: e.target.value }))} className={inp} />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-[hsl(var(--muted-foreground))] mb-1 block">{fa?'توضیحات':'Notes'}</label>
+            <input value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} className={inp} />
+          </div>
         </div>
-      )}
+        {error && <div className="rounded-lg bg-red-500/10 border border-red-500/30 p-3 text-xs text-red-500 mt-3">⚠️ {error}</div>}
+        <div className="flex gap-3 mt-5">
+          <button onClick={onClose} className="flex-1 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa?'انصراف':'Cancel'}</button>
+          <button onClick={handleSave} disabled={createCheck.isPending} className="flex-1 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium disabled:opacity-50">
+            ✅ {createCheck.isPending ? (fa?'در حال ثبت...':'Saving...') : (fa?'ثبت چک':'Save Check')}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,13 +1,29 @@
 'use client';
 import { useState } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
+import { useJournalEntries } from '@/hooks/use-finance';
+import { Pagination } from '@/components/ui/pagination';
+
+const PAGE_SIZE = 100; // backend caps limit at 100/request
 
 export function Journal() {
   const { lang } = useLocaleStore();
   const fa = lang === 'fa';
-  const [entries, setEntries] = useState<any[]>([]);
+  const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
   const [rows, setRows] = useState([{ account: '', debit: '', credit: '', desc: '' }, { account: '', debit: '', credit: '', desc: '' }]);
+
+  const { data: apiData, isLoading } = useJournalEntries({ page, limit: PAGE_SIZE, book: 'LEGAL' });
+  const entries = (apiData?.data ?? []).map((e: any) => ({
+    number: e.entryNo,
+    date: e.date,
+    description: e.description,
+    ref: e.ref,
+    debit: Number(e.totalDebit) || 0,
+    credit: Number(e.totalCredit) || 0,
+  }));
+  const totalCount = apiData?.total ?? 0;
+  const totalPages = apiData?.totalPages ?? 1;
 
   const totalDebit = rows.reduce((s, r) => s + (Number(r.debit) || 0), 0);
   const totalCredit = rows.reduce((s, r) => s + (Number(r.credit) || 0), 0);
@@ -19,14 +35,16 @@ export function Journal() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold">📒 {fa ? 'دفتر روزنامه' : 'Journal'}</h1>
-          <p className="text-sm text-[hsl(var(--muted-foreground))]">{entries.length} {fa ? 'سند' : 'entries'}</p>
+          <p className="text-sm text-[hsl(var(--muted-foreground))]">{totalCount} {fa ? 'سند' : 'entries'}</p>
         </div>
         <button onClick={() => setShowNew(true)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium">
           ➕ {fa ? 'سند جدید' : 'New Entry'}
         </button>
       </div>
 
-      {entries.length === 0 ? (
+      {isLoading ? (
+        <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">{fa ? 'در حال بارگذاری...' : 'Loading...'}</div>
+      ) : entries.length === 0 ? (
         <div className="text-center py-16 text-[hsl(var(--muted-foreground))]">
           <div className="text-4xl mb-3">📒</div>
           <p className="font-medium">{fa ? 'سندی ثبت نشده' : 'No journal entries'}</p>
@@ -59,6 +77,10 @@ export function Journal() {
           </table>
         </div>
       )}
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage}
+        showInfo total={apiData?.total} limit={PAGE_SIZE}
+      />
 
       {showNew && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto">

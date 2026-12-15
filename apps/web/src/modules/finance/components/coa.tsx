@@ -1,6 +1,7 @@
 'use client';
 import { useState, useMemo } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
+import { useAccounts } from '@/hooks/use-finance';
 
 // ── Types ─────────────────────────────────────────────────────
 type AccType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
@@ -28,7 +29,7 @@ interface Account {
   description?: string;
 }
 
-// ── Default Chart of Accounts (استاندارد ایران) ───────────────
+// ── Fallback sample data, only used if the API has no accounts yet ────
 const DEFAULT_ACCOUNTS: Account[] = [
   // ════════════════════════════════════════════════════
   // گروه ۱ — دارایی‌ها
@@ -121,10 +122,41 @@ const LEVEL_CONFIG: Record<AccLevel, { labelFa: string; label: string; badge: st
   6: { labelFa: 'شناسه/قرارداد', label: 'ID / Contract',  badge: 'bg-rose-500 text-white' },
 };
 
+// Maps the API's finance/accounts response (Prisma Account: id, code, name,
+// nameFa, type enum, parentId, balance, isActive) into this component's
+// 5-level display shape. `level` is derived from the code's hierarchy depth
+// (our imports use dot-separated hierarchical codes, e.g. "11.07.02").
+function mapApiAccounts(apiData: any): Account[] {
+  const rows: any[] = apiData?.data ?? [];
+  return rows.map((r): Account => {
+    const type = String(r.type || 'ASSET').toLowerCase() as AccType;
+    const level = Math.min(Math.max(String(r.code || '').split('.').length, 1), 6) as AccLevel;
+    return {
+      id: String(r.id),
+      code: r.code,
+      name: r.name,
+      nameFa: r.nameFa || r.name,
+      type,
+      normal: (type === 'asset' || type === 'expense') ? 'debit' : 'credit',
+      level,
+      parentId: r.parentId != null ? String(r.parentId) : null,
+      isGroup: level === 1,
+      isMoein: level >= 2 && level <= 3,
+      isTafzili: level >= 4,
+      isActive: r.isActive !== false,
+      hasChildren: false, // recomputed dynamically from parentId links, not read from this flag
+      balance: Number(r.balance) || 0,
+    };
+  });
+}
+
 export function ChartOfAccounts() {
   const { lang } = useLocaleStore();
   const fa = lang === 'fa';
-  const [accounts, setAccounts] = useState<Account[]>(DEFAULT_ACCOUNTS);
+  const { data: apiData, isLoading } = useAccounts({ limit: 2000 });
+  const [localExtra, setLocalExtra] = useState<Account[]>([]); // session-local, unsaved "New Account" entries
+  const fetched = useMemo(() => mapApiAccounts(apiData), [apiData]);
+  const accounts = fetched.length > 0 || isLoading ? [...fetched, ...localExtra] : [...DEFAULT_ACCOUNTS, ...localExtra];
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['1','2','3','4','5','6']));
   const [tab, setTab] = useState<'tree'|'tafzili'|'cost-center'|'report'>('tree');
   const [showNew, setShowNew] = useState(false);
@@ -203,10 +235,7 @@ export function ChartOfAccounts() {
       project: form.project || undefined,
       description: form.description || undefined,
     };
-    if (form.parentId) {
-      setAccounts(prev => prev.map(a => a.id === form.parentId ? { ...a, hasChildren: true } : a));
-    }
-    setAccounts(prev => [...prev, newAcc]);
+    setLocalExtra(prev => [...prev, newAcc]);
     setShowNew(false);
     setForm({ code:'', name:'', nameFa:'', type:'asset', normal:'debit', level:4, parentId:'', costCenter:'', project:'', description:'' });
   };
@@ -296,7 +325,8 @@ export function ChartOfAccounts() {
         <div>
           <h1 className="text-xl font-bold">📋 {fa ? 'سرفصل حساب‌ها (پلان حساب)' : 'Chart of Accounts'}</h1>
           <p className="text-sm text-[hsl(var(--muted-foreground))]">
-            {accounts.length} {fa ? 'حساب' : 'accounts'} — {fa ? 'درختواره ۵ سطحی استاندارد ایران' : '5-level standard hierarchy'}
+            {isLoading ? (fa ? 'در حال بارگذاری...' : 'Loading...') :
+              <>{accounts.length} {fa ? 'حساب' : 'accounts'} — {fa ? 'درختواره ۵ سطحی استاندارد ایران' : '5-level standard hierarchy'}</>}
           </p>
         </div>
         <button onClick={() => setShowNew(true)}

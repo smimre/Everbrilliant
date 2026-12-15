@@ -20,6 +20,11 @@ export class FinanceController {
     return this.finance.createInvoice(req.user.companyId, req.user.id, dto);
   }
 
+  @Get('invoices/stats')
+  getInvoiceStats(@Req() req: any, @Query() q: any) {
+    return this.finance.getInvoiceStats(req.user.companyId, q);
+  }
+
   @Patch('invoices/:id/convert-proforma')
   @RequirePermissions('invoice_create')
   convertProforma(@Req() req: any, @Param('id') id: string) {
@@ -119,6 +124,11 @@ export class FinanceController {
     return this.finance.createAccount(req.user.companyId, dto);
   }
 
+  @Get('accounts/:id/ledger')
+  getAccountLedger(@Req() req: any, @Param('id') id: string, @Query() q: any) {
+    return this.finance.getAccountLedger(req.user.companyId, Number(id), q);
+  }
+
   // Journal Entries
   @Get('journal-entries')
   getJournalEntries(@Req() req: any, @Query() q: any) {
@@ -128,6 +138,11 @@ export class FinanceController {
   @Post('journal-entries')
   createJournalEntry(@Req() req: any, @Body() dto: any) {
     return this.finance.createJournalEntry(req.user.companyId, req.user.id, dto);
+  }
+
+  @Get('journal-entries/stats')
+  getJournalEntryStats(@Req() req: any, @Query() q: any) {
+    return this.finance.getJournalEntryStats(req.user.companyId, q);
   }
 
   // Reports
@@ -186,5 +201,42 @@ export class FinanceController {
   @RequirePermissions('budget_manage')
   recordBudgetSpend(@Req() req: any, @Param('lineId') lineId: string, @Body() dto: { amount: number }) {
     return this.finance.recordBudgetSpend(req.user.companyId, Number(lineId), dto.amount);
+  }
+
+  // Treasury
+  @Get('treasury/accounts')
+  getBankAccounts(@Req() req: any) {
+    return this.finance.getBankAccounts(req.user.companyId);
+  }
+
+  @Post('treasury/accounts')
+  createBankAccount(@Req() req: any, @Body() dto: any) {
+    return this.finance.createBankAccount(req.user.companyId, dto);
+  }
+
+  @Get('treasury/transactions')
+  getBankTransactions(@Req() req: any, @Query() q: any) {
+    return this.finance.getBankTransactions(req.user.companyId, q);
+  }
+
+  @Post('treasury/transactions')
+  createBankTransaction(@Req() req: any, @Body() dto: any) {
+    return this.finance.createBankTransaction(req.user.companyId, dto);
+  }
+
+  // Checks
+  @Get('checks')
+  getChecks(@Req() req: any, @Query() q: any) {
+    return this.finance.getChecks(req.user.companyId, q);
+  }
+
+  @Post('checks')
+  createCheck(@Req() req: any, @Body() dto: any) {
+    return this.finance.createCheck(req.user.companyId, dto);
+  }
+
+  @Patch('checks/:id/status')
+  updateCheckStatus(@Req() req: any, @Param('id') id: string, @Body() dto: { status: string }) {
+    return this.finance.updateCheckStatus(req.user.companyId, id, dto.status);
   }
 }
