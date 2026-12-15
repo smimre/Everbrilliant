@@ -5,6 +5,7 @@ import { useAuthStore } from '@/store/auth.store';
 import { useLocaleStore } from '@/store/locale.store';
 import { NotificationBell } from '@/components/realtime/notification-bell';
 import { LanguageSelector } from './language-selector';
+import { GlobalSearch } from './global-search';
 import { Avatar } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { Menu, Sun, Moon, HelpCircle } from 'lucide-react';
@@ -63,6 +64,8 @@ export function Topbar() {
 
       {/* Right actions */}
       <div className="flex items-center gap-1 shrink-0">
+        <GlobalSearch />
+
         {/* Theme toggle */}
         <button onClick={toggleTheme}
           className="p-2 rounded-lg text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] transition-colors">

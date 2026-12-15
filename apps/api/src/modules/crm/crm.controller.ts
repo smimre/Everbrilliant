@@ -17,6 +17,11 @@ export class CrmController {
     return this.crm.addConnection(r.user.companyId, dto.inviteCode);
   }
 
+  @Patch('connections/:id/rating')
+  rateConnection(@Req() r: any, @Param('id') id: string, @Body() dto: { rating: number; notes?: string }) {
+    return this.crm.rateConnection(r.user.companyId, Number(id), dto.rating, dto.notes);
+  }
+
   @Get('search')
   searchCompanies(@Query('q') q: string) {
     return this.crm.searchCompanies(q || '');

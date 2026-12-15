@@ -6,6 +6,7 @@ import { useUIStore } from '@/store';
 import { useInvoices, usePayInvoice } from '@/hooks/use-finance';
 import { InvoiceDetailPage } from '@/modules/finance/components/invoice-detail';
 import { InvoiceCreatePage } from '@/modules/finance/components/invoice-create';
+import { financeService } from '@/services/finance.service';
 
 // Matches spec's INV_STATUS_T (lowercase keys mapped to uppercase from API)
 const STATUS_T: Record<string, { fa: string; en: string; icon: string; color: string; bg: string }> = {
@@ -38,7 +39,20 @@ export function MyInvoices() {
   const [payRef, setPayRef]       = useState('');
 
   const payInvoice = usePayInvoice();
-  const { data: apiData, isLoading } = useInvoices();
+  const { data: apiData, isLoading, refetch } = useInvoices();
+  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const convertProforma = async (id: string) => {
+    setConvertingId(id);
+    try {
+      await financeService.convertProforma(id);
+      toast('success', fa ? '✅ به فاکتور نهایی تبدیل شد' : '✅ Converted to final invoice');
+      refetch();
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Failed'));
+    } finally {
+      setConvertingId(null);
+    }
+  };
   const raw: any[] = (apiData as any)?.data ?? [];
 
   const invoices = raw.map((r: any) => {
@@ -58,6 +72,7 @@ export function MyInvoices() {
       remaining: Number(r.remaining ?? r.total ?? 0),
       vatPct:    r.items?.[0]?.taxPct ?? 9,
       items:     (r.items as any[]) || [],
+      isProforma: !!r.isProforma,
     };
   });
 
@@ -192,6 +207,11 @@ export function MyInvoices() {
                             ? '📤 صادره'
                             : (fa ? '📥 دریافتی' : '📥 Received')}
                         </span>
+                        {inv.isProforma && (
+                          <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-500">
+                            📋 {fa ? 'پیش‌فاکتور' : 'Proforma'}
+                          </span>
+                        )}
                       </div>
                       <div className="flex gap-3 text-xs text-[hsl(var(--muted-foreground))] flex-wrap">
                         <span>{inv.isSeller ? (fa ? '🏢 خریدار:' : '🏢 Buyer:') : (fa ? '🏭 فروشنده:' : '🏭 Seller:')} {inv.party}</span>
@@ -242,6 +262,17 @@ export function MyInvoices() {
                         style={{ background: 'rgba(16,185,129,.12)', color: '#10b981' }}
                       >
                         💳 {fa ? 'پرداخت' : 'Pay'}
+                      </button>
+                    )}
+                    {/* Convert proforma → final invoice — seller only */}
+                    {inv.isSeller && inv.isProforma && (
+                      <button
+                        disabled={convertingId === inv.id}
+                        onClick={() => convertProforma(inv.id)}
+                        className="px-3 py-1 rounded-lg text-xs font-medium transition-colors disabled:opacity-50"
+                        style={{ background: 'rgba(245,158,11,.12)', color: '#f59e0b' }}
+                      >
+                        🔄 {convertingId === inv.id ? '...' : (fa ? 'تبدیل به فاکتور نهایی' : 'Convert to Final')}
                       </button>
                     )}
                   </div>

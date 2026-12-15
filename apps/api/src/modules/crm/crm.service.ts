@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -55,6 +55,18 @@ export class CrmService {
     });
 
     return conn;
+  }
+
+  async rateConnection(companyId: number, connectionId: number, rating: number, notes?: string) {
+    const conn = await this.prisma.companyConnection.findFirst({
+      where: { id: connectionId, OR: [{ companyAId: companyId }, { companyBId: companyId }] },
+    });
+    if (!conn) throw new NotFoundException('Connection not found');
+    if (rating < 1 || rating > 5) throw new BadRequestException('Rating must be between 1 and 5');
+    return this.prisma.companyConnection.update({
+      where: { id: connectionId },
+      data: { rating, ...(notes !== undefined && { notes }) },
+    });
   }
 
   async searchCompanies(q: string) {

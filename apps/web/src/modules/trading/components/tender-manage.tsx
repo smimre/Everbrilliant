@@ -1,8 +1,11 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
+import { useAuthStore } from '@/store/auth.store';
 import { useMyTenders, useCreateTender, useCloseTender, useAwardTender, useTenderBids } from '@/hooks/use-trading';
 import { useUIStore } from '@/store';
+import { api } from '@/lib/api-client';
+import { authService } from '@/services/auth.service';
 import { Share2, Copy, MessageCircle, Mail, Check } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'https://187.127.88.138.nip.io/api';
@@ -104,62 +107,50 @@ function ShareModal({ tender, onClose, fa }: { tender: any; onClose: () => void;
   );
 }
 
-// ─── KEY SYSTEM ─────────────────────────────────────────────────
+// ─── KEY SYSTEM (real, server-backed — see /trading/tenders/:id/key-holders) ──
 type KeyHolder = {
-  slot: number; holder: string; holderName: string; label: string;
-  entered: boolean; enteredBy: string | null; enteredAt: string | null;
-  passwordHash: string; passwordSetAt: string | null;
+  slot: number; holder: number; holderName: string; label: string;
+  entered: boolean; enteredAt: string | null; hasPassword: boolean;
 };
 type KeyConfig = { enabled: boolean; keyCount: number; keys: KeyHolder[] };
 
-const MOCK_STAFF = [
-  { id: 'u1', name: 'احمد رضایی', role: 'مدیرعامل' },
-  { id: 'u2', name: 'سارا کریمی', role: 'کارشناس فروش' },
-  { id: 'u3', name: 'محمد حسینی', role: 'مدیر مالی' },
-  { id: 'u4', name: 'فاطمه احمدی', role: 'مدیر خرید' },
-  { id: 'u5', name: 'علی محمدی', role: 'ادمین سیستم' },
-];
-const CURRENT_USER = { id: 'u1', name: 'احمد رضایی' };
-
-function hashPass(p: string): string {
-  let h = 0;
-  for (const c of p) { h = (h << 5) - h + c.charCodeAt(0); h |= 0; }
-  return 'H' + Math.abs(h).toString(16).padStart(8, '0');
-}
-function nowStr(): string { return new Date().toLocaleString('fa-IR'); }
 const emptyConfig = (): KeyConfig => ({ enabled: false, keyCount: 2, keys: [] });
 
-function KeyConfigModal({ tender, config, onSave, onClose, fa }: {
-  tender: any; config: KeyConfig; onSave: (cfg: KeyConfig) => void; onClose: () => void; fa: boolean;
+// Maps the raw GET /trading/tenders/:id/key-holders response to the KeyConfig shape the UI uses.
+function toKeyConfig(holders: any[], fa: boolean): KeyConfig {
+  return {
+    enabled: holders.length > 0,
+    keyCount: holders.length || 2,
+    keys: holders.map((h, i) => ({
+      slot: i + 1, holder: h.user.id, holderName: h.user.name,
+      label: fa ? `کلید ${i + 1}` : `Key ${i + 1}`,
+      entered: h.submitted, enteredAt: h.submittedAt, hasPassword: h.hasPassword,
+    })),
+  };
+}
+
+function KeyConfigModal({ tender, config, staff, onSave, onClose, fa }: {
+  tender: any; config: KeyConfig; staff: { id: number; name: string; jobTitle?: string }[];
+  onSave: (userIds: number[]) => void; onClose: () => void; fa: boolean;
 }) {
   const [enabled, setEnabled] = useState(config.enabled);
   const [keyCount, setKeyCount] = useState(config.keyCount || 2);
   const [slots, setSlots] = useState<Record<number, string>>(() => {
     const s: Record<number, string> = {};
-    config.keys.forEach(k => { s[k.slot] = k.holder; });
+    config.keys.forEach(k => { s[k.slot] = String(k.holder); });
     return s;
   });
   const inp = "w-full px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] text-sm focus:outline-none";
 
   const handleSave = () => {
-    if (enabled) {
-      for (let i = 1; i <= keyCount; i++) {
-        if (!slots[i]) { alert(fa ? `لطفاً دارنده کلید ${i} را انتخاب کنید` : `Select key holder ${i}`); return; }
-      }
-    }
-    const newKeys: KeyHolder[] = [];
+    if (!enabled) { onSave([]); return; }
+    const userIds: number[] = [];
     for (let i = 1; i <= keyCount; i++) {
-      const holderId = slots[i] || '';
-      const holderName = MOCK_STAFF.find(s => s.id === holderId)?.name || holderId;
-      const exist = config.keys.find(k => k.slot === i && k.holder === holderId);
-      newKeys.push({
-        slot: i, holder: holderId, holderName, label: fa ? `کلید ${i}` : `Key ${i}`,
-        entered: false, enteredBy: null, enteredAt: null,
-        passwordHash: exist?.holder === holderId ? (exist.passwordHash || '') : '',
-        passwordSetAt: exist?.holder === holderId ? (exist.passwordSetAt || null) : null,
-      });
+      if (!slots[i]) { alert(fa ? `لطفاً دارنده کلید ${i} را انتخاب کنید` : `Select key holder ${i}`); return; }
+      userIds.push(Number(slots[i]));
     }
-    onSave({ enabled, keyCount, keys: newKeys });
+    if (new Set(userIds).size !== userIds.length) { alert(fa ? 'هر نفر فقط یک کلید می‌تواند داشته باشد' : 'Each person can only hold one key'); return; }
+    onSave(userIds);
   };
 
   return (
@@ -183,6 +174,7 @@ function KeyConfigModal({ tender, config, onSave, onClose, fa }: {
             </div>
           </div>
         </div>
+        {enabled && <>
         <div className="mb-4">
           <label className="text-xs font-semibold text-[hsl(var(--muted-foreground))] mb-2 block">
             {fa ? 'تعداد کلیدداران مورد نیاز (۲ تا ۱۰ نفر)' : 'Required key holders (2–10)'}
@@ -198,27 +190,28 @@ function KeyConfigModal({ tender, config, onSave, onClose, fa }: {
         </div>
         <div className="space-y-3 mb-4">
           {Array.from({ length: keyCount }, (_, i) => i + 1).map(slot => {
-            const existing = config.keys.find(k => k.slot === slot);
+            const existing = config.keys.find(k => k.slot === slot && String(k.holder) === slots[slot]);
             return (
               <div key={slot} className="bg-[hsl(var(--background))] rounded-xl p-3">
                 <div className="text-xs font-bold text-amber-500 mb-2">🗝️ {fa ? `کلید ${slot}` : `Key ${slot}`}</div>
                 <select value={slots[slot] || ''} onChange={e => setSlots(prev => ({ ...prev, [slot]: e.target.value }))} className={inp}>
                   <option value="">{fa ? `انتخاب دارنده کلید ${slot}...` : `Select key holder ${slot}...`}</option>
-                  {MOCK_STAFF.map(s => <option key={s.id} value={s.id}>{s.name} — {s.role}</option>)}
+                  {staff.map(s => <option key={s.id} value={s.id}>{s.name}{s.jobTitle ? ` — ${s.jobTitle}` : ''}</option>)}
                 </select>
-                {slots[slot] && (existing?.holder === slots[slot] && existing?.passwordHash
-                  ? <div className="text-xs text-green-500 mt-1.5">✅ {fa ? 'رمز تنظیم شده' : 'Password set'} {existing.passwordSetAt ? `— ${existing.passwordSetAt}` : ''}</div>
-                  : slots[slot] ? <div className="text-xs text-amber-500 mt-1.5">⏳ {fa ? 'هنوز رمز تنظیم نشده' : 'Password not set yet'}</div> : null
+                {slots[slot] && (existing?.hasPassword
+                  ? <div className="text-xs text-green-500 mt-1.5">✅ {fa ? 'رمز تنظیم شده' : 'Password set'}</div>
+                  : <div className="text-xs text-amber-500 mt-1.5">⏳ {fa ? 'هنوز رمز تنظیم نشده' : 'Password not set yet'}</div>
                 )}
               </div>
             );
           })}
         </div>
-        {config.keys.some(k => k.passwordHash) && (
+        {config.keys.some(k => k.hasPassword) && (
           <div className="rounded-xl p-3 mb-4 text-xs" style={{ background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.3)' }}>
             ⚠️ {fa ? 'تغییر دارنده کلید، رمز قبلی آن کلید را پاک می‌کند.' : 'Changing a key holder will clear their existing password.'}
           </div>
         )}
+        </>}
         <div className="flex gap-3">
           <button onClick={onClose} className="flex-1 py-2 rounded-lg border border-[hsl(var(--border))] text-sm hover:bg-[hsl(var(--muted)/0.5)] transition-colors">{fa ? 'انصراف' : 'Cancel'}</button>
           <button onClick={handleSave} className="flex-1 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold hover:opacity-90 transition-opacity">
@@ -230,9 +223,9 @@ function KeyConfigModal({ tender, config, onSave, onClose, fa }: {
   );
 }
 
-function SetPasswordModal({ tenderTitle, keySlot, keyLabel, onSave, onClose, fa }: {
-  tenderTitle: string; keySlot: number; keyLabel: string;
-  onSave: (slot: number, hash: string, setAt: string) => void; onClose: () => void; fa: boolean;
+function SetPasswordModal({ tenderTitle, keyLabel, saving, onSave, onClose, fa }: {
+  tenderTitle: string; keyLabel: string; saving: boolean;
+  onSave: (password: string) => void; onClose: () => void; fa: boolean;
 }) {
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
@@ -252,7 +245,7 @@ function SetPasswordModal({ tenderTitle, keySlot, keyLabel, onSave, onClose, fa 
   const handleSave = () => {
     if (!p1 || p1.length < 6) { alert(fa ? 'رمز باید حداقل ۶ کاراکتر باشد' : 'Password must be at least 6 characters'); return; }
     if (p1 !== p2) { alert(fa ? 'رمزها با هم مطابقت ندارند' : 'Passwords do not match'); return; }
-    onSave(keySlot, hashPass(p1), nowStr());
+    onSave(p1);
   };
 
   return (
@@ -281,40 +274,31 @@ function SetPasswordModal({ tenderTitle, keySlot, keyLabel, onSave, onClose, fa 
         </div>
         <div className="flex gap-3">
           <button onClick={onClose} className="flex-1 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa ? 'انصراف' : 'Cancel'}</button>
-          <button onClick={handleSave} className="flex-1 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold">🔑 {fa ? 'ذخیره رمز' : 'Save Password'}</button>
+          <button disabled={saving} onClick={handleSave} className="flex-1 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-bold disabled:opacity-50">🔑 {saving ? '…' : (fa ? 'ذخیره رمز' : 'Save Password')}</button>
         </div>
       </div>
     </div>
   );
 }
 
-function KeyCeremonyModal({ tender, config, onUpdate, onOpen, onClose, onSetPassword, fa }: {
-  tender: any; config: KeyConfig; onUpdate: (cfg: KeyConfig) => void;
-  onOpen: () => void; onClose: () => void; onSetPassword: (slot: number) => void; fa: boolean;
+function KeyCeremonyModal({ tender, config, currentUserId, submitting, onSubmit, onOpen, onClose, onSetPassword, fa }: {
+  tender: any; config: KeyConfig; currentUserId: number; submitting: boolean;
+  onSubmit: (password: string) => void;
+  onOpen: () => void; onClose: () => void; onSetPassword: () => void; fa: boolean;
 }) {
   const [password, setPassword] = useState('');
   const total = config.keys.length;
   const entered = config.keys.filter(k => k.entered).length;
   const allDone = entered === total;
-  const myKey = config.keys.find(k => k.holder === CURRENT_USER.id);
+  const myKey = config.keys.find(k => k.holder === currentUserId);
   const myKeyEntered = myKey?.entered || false;
-  const myKeyHasPassword = !!(myKey?.passwordHash);
+  const myKeyHasPassword = !!(myKey?.hasPassword);
   const cols = Math.min(total <= 4 ? total : Math.ceil(total / 2), 4);
 
   const submitKey = () => {
     if (!password) { alert(fa ? 'رمز را وارد کنید' : 'Enter password'); return; }
     if (!myKey) return;
-    if (hashPass(password) !== myKey.passwordHash) {
-      alert(fa ? '❌ رمز اشتباه است!' : '❌ Wrong password!');
-      setPassword('');
-      return;
-    }
-    onUpdate({
-      ...config,
-      keys: config.keys.map(k => k.slot === myKey.slot
-        ? { ...k, entered: true, enteredBy: CURRENT_USER.name, enteredAt: nowStr() }
-        : k),
-    });
+    onSubmit(password);
     setPassword('');
   };
 
@@ -331,7 +315,7 @@ function KeyCeremonyModal({ tender, config, onUpdate, onOpen, onClose, onSetPass
         </div>
         <div className="grid gap-2 mb-4" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
           {config.keys.map(k => {
-            const isMe = k.holder === CURRENT_USER.id;
+            const isMe = k.holder === currentUserId;
             return (
               <div key={k.slot} className="rounded-xl p-2 text-center text-xs relative" style={{
                 background: k.entered ? 'rgba(16,185,129,.12)' : 'hsl(var(--background))',
@@ -342,11 +326,11 @@ function KeyCeremonyModal({ tender, config, onUpdate, onOpen, onClose, onSetPass
                     {fa ? 'شما' : 'You'}
                   </div>
                 )}
-                <div className="text-xl mb-0.5">{k.entered ? '🔓' : !k.passwordHash ? '⚠️' : '🔒'}</div>
+                <div className="text-xl mb-0.5">{k.entered ? '🔓' : !k.hasPassword ? '⚠️' : '🔒'}</div>
                 <div className="font-bold truncate" style={{ color: k.entered ? '#10b981' : 'hsl(var(--foreground))' }}>{k.label}</div>
                 <div className="text-[hsl(var(--muted-foreground))] truncate">{k.holderName}</div>
-                {k.entered ? <div className="text-[9px] text-green-500 mt-0.5">✅ {k.enteredAt?.slice(-5)}</div>
-                  : !k.passwordHash ? <div className="text-[9px] text-amber-500 mt-0.5">{fa ? 'رمز نشده' : 'No password'}</div>
+                {k.entered ? <div className="text-[9px] text-green-500 mt-0.5">✅ {fa ? '✔' : 'done'}</div>
+                  : !k.hasPassword ? <div className="text-[9px] text-amber-500 mt-0.5">{fa ? 'رمز نشده' : 'No password'}</div>
                   : <div className="text-[9px] text-[hsl(var(--muted-foreground))] mt-0.5">⏳ {fa ? 'منتظر' : 'Waiting'}</div>}
               </div>
             );
@@ -396,7 +380,7 @@ function KeyCeremonyModal({ tender, config, onUpdate, onOpen, onClose, onSetPass
             </div>
             <div className="flex gap-3">
               <button onClick={onClose} className="flex-1 py-2 rounded-lg border border-[hsl(var(--border))] text-sm">{fa ? 'بعداً' : 'Later'}</button>
-              <button onClick={() => { onClose(); onSetPassword(myKey.slot); }} className="flex-1 py-2 rounded-lg text-sm font-bold" style={{ background: '#f59e0b', color: '#000' }}>
+              <button onClick={() => { onClose(); onSetPassword(); }} className="flex-1 py-2 rounded-lg text-sm font-bold" style={{ background: '#f59e0b', color: '#000' }}>
                 🔑 {fa ? 'تنظیم رمز الان' : 'Set Password Now'}
               </button>
             </div>
@@ -425,14 +409,11 @@ function KeyCeremonyModal({ tender, config, onUpdate, onOpen, onClose, onSetPass
   );
 }
 
-function MyKeysModal({ keyConfigsByTender, tendersMap, onSetPassword, onClose, fa }: {
-  keyConfigsByTender: Record<string, KeyConfig>; tendersMap: Record<string, any>;
-  onSetPassword: (tenderId: string, slot: number) => void; onClose: () => void; fa: boolean;
+function MyKeysModal({ myKeys, loading, onSetPassword, onClose, fa }: {
+  myKeys: { tenderId: string; tender: { id: string; title: string }; hasPassword: boolean; submitted: boolean; progress: { submitted: number; total: number } }[];
+  loading: boolean;
+  onSetPassword: (tenderId: string) => void; onClose: () => void; fa: boolean;
 }) {
-  const myKeys = Object.entries(keyConfigsByTender).flatMap(([tid, cfg]) => {
-    if (!cfg.enabled) return [];
-    return cfg.keys.filter(k => k.holder === CURRENT_USER.id).map(k => ({ tid, tender: tendersMap[tid], key: k }));
-  });
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
       <div className="bg-[hsl(var(--secondary))] rounded-2xl border border-[hsl(var(--border))] w-full max-w-md p-6 shadow-2xl">
@@ -443,27 +424,28 @@ function MyKeysModal({ keyConfigsByTender, tendersMap, onSetPassword, onClose, f
         <div className="text-xs text-[hsl(var(--muted-foreground))] mb-3">
           {fa ? 'در مزایده‌های زیر شما دارنده کلید هستید. برای هر کدام که رمز ندارید، رمز تنظیم کنید.' : 'These are tenders where you are a key holder. Set a password for any unprotected key.'}
         </div>
-        {myKeys.length === 0 ? (
+        {loading ? (
+          <div className="py-10 text-center text-[hsl(var(--muted-foreground))] text-sm">{fa?'در حال بارگذاری…':'Loading…'}</div>
+        ) : myKeys.length === 0 ? (
           <div className="text-center py-10 text-[hsl(var(--muted-foreground))]">
             <div className="text-4xl mb-3">🔑</div>
             <p className="text-sm">{fa ? 'شما در هیچ مزایده‌ای به عنوان دارنده کلید تعیین نشده‌اید.' : 'You are not assigned as a key holder in any auction.'}</p>
           </div>
         ) : (
           <div className="space-y-3">
-            {myKeys.map(({ tid, tender, key }) => (
-              <div key={`${tid}-${key.slot}`} className="flex items-center justify-between rounded-xl p-3 gap-3"
-                style={{ border: `1px solid ${key.passwordHash ? 'rgba(16,185,129,.4)' : 'rgba(245,158,11,.4)'}`, background: key.passwordHash ? 'rgba(16,185,129,.05)' : 'rgba(245,158,11,.05)' }}>
+            {myKeys.map(k => (
+              <div key={k.tenderId} className="flex items-center justify-between rounded-xl p-3 gap-3"
+                style={{ border: `1px solid ${k.hasPassword ? 'rgba(16,185,129,.4)' : 'rgba(245,158,11,.4)'}`, background: k.hasPassword ? 'rgba(16,185,129,.05)' : 'rgba(245,158,11,.05)' }}>
                 <div className="min-w-0">
-                  <div className="font-semibold text-sm truncate">{tender?.title || tid}</div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{key.label}</div>
-                  <div className="text-xs mt-0.5" style={{ color: key.passwordHash ? '#10b981' : '#f59e0b' }}>
-                    {key.passwordHash ? (fa ? '✅ رمز تنظیم شده' : '✅ Password set') : (fa ? '⚠️ رمز تنظیم نشده' : '⚠️ No password set')}
-                    {key.passwordSetAt ? ` — ${key.passwordSetAt}` : ''}
+                  <div className="font-semibold text-sm truncate">{k.tender?.title || k.tenderId}</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{fa ? `پیشرفت: ${k.progress.submitted}/${k.progress.total}` : `Progress: ${k.progress.submitted}/${k.progress.total}`}</div>
+                  <div className="text-xs mt-0.5" style={{ color: k.hasPassword ? '#10b981' : '#f59e0b' }}>
+                    {k.hasPassword ? (fa ? '✅ رمز تنظیم شده' : '✅ Password set') : (fa ? '⚠️ رمز تنظیم نشده' : '⚠️ No password set')}
                   </div>
                 </div>
-                {key.passwordHash
+                {k.hasPassword
                   ? <span className="text-xs px-2 py-1 rounded-full shrink-0" style={{ background: 'rgba(16,185,129,.1)', color: '#10b981' }}>✅ {fa ? 'آماده' : 'Ready'}</span>
-                  : <button onClick={() => { onClose(); onSetPassword(tid, key.slot); }}
+                  : <button onClick={() => { onClose(); onSetPassword(k.tenderId); }}
                       className="text-xs px-3 py-1.5 rounded-lg font-medium shrink-0"
                       style={{ background: 'rgba(245,158,11,.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,.3)' }}>
                       🔑 {fa ? 'تنظیم رمز' : 'Set Password'}
@@ -560,6 +542,7 @@ function ResultsModal({ tenderId, lang, onClose }: { tenderId: string; lang: str
 export function TenderManage() {
   const { lang } = useLocaleStore();
   const { toast } = useUIStore();
+  const { user } = useAuthStore();
   const fa = lang === 'fa';
   const { data: raw, isLoading } = useMyTenders();
   const tenders: any[] = (raw as any)?.data ?? [];
@@ -567,28 +550,79 @@ export function TenderManage() {
   const [resultsId, setResultsId]     = useState<string | null>(null);
   const [shareId, setShareId]         = useState<string | null>(null);
 
-  // ── Key system state ──
+  // ── Key system state (real, server-backed) ──
   const [keyConfigs, setKeyConfigs]                     = useState<Record<string, KeyConfig>>({});
   const [keyConfigTenderId, setKeyConfigTenderId]       = useState<string | null>(null);
   const [keyCeremonyId, setKeyCeremonyId]               = useState<string | null>(null);
-  const [setPasswordKey, setSetPasswordKey]             = useState<{ tenderId: string; slot: number } | null>(null);
+  const [setPasswordKey, setSetPasswordKey]             = useState<{ tenderId: string } | null>(null);
   const [showMyKeys, setShowMyKeys]                     = useState(false);
+  const [staff, setStaff]                               = useState<{ id: number; name: string; jobTitle?: string }[]>([]);
+  const [savingKeyAction, setSavingKeyAction]           = useState(false);
+  const [myKeys, setMyKeys]                             = useState<any[]>([]);
+  const [myKeysLoading, setMyKeysLoading]               = useState(false);
 
   const getConfig = (tid: string): KeyConfig => keyConfigs[tid] || emptyConfig();
 
-  const saveKeyConfig = (tid: string, cfg: KeyConfig) => {
-    setKeyConfigs(prev => ({ ...prev, [tid]: { ...cfg, enabled: true } }));
-    setKeyConfigTenderId(null);
-    toast('success', fa ? '✅ تنظیمات کلید ذخیره شد' : '✅ Key settings saved');
+  const refreshKeyConfig = async (tid: string) => {
+    try {
+      const holders = await api.get<any[]>(`/trading/tenders/${tid}/key-holders`);
+      setKeyConfigs(prev => ({ ...prev, [tid]: toKeyConfig(holders, fa) }));
+      return holders;
+    } catch { return []; }
   };
 
-  const setKeyPassword = (tid: string, slot: number, hash: string, setAt: string) => {
-    setKeyConfigs(prev => {
-      const cfg = prev[tid] || emptyConfig();
-      return { ...prev, [tid]: { ...cfg, keys: cfg.keys.map(k => k.slot === slot ? { ...k, passwordHash: hash, passwordSetAt: setAt } : k) } };
-    });
-    setSetPasswordKey(null);
-    toast('success', fa ? '🔑 رمز کلید تنظیم شد' : '🔑 Key password saved');
+  // Load key-holder config for every visible tender, for the list badge + ceremony gating.
+  useEffect(() => {
+    tenders.forEach(t => { if (!keyConfigs[t.id]) refreshKeyConfig(t.id); });
+    authService.getCompanyUsers().then(users => setStaff(users.map((u: any) => ({ id: u.id, name: u.name, jobTitle: u.jobTitle })))).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenders.length]);
+
+  const saveKeyConfig = async (tid: string, userIds: number[]) => {
+    setSavingKeyAction(true);
+    try {
+      await api.post(`/trading/tenders/${tid}/key-holders`, { userIds });
+      await refreshKeyConfig(tid);
+      setKeyConfigTenderId(null);
+      toast('success', fa ? '✅ تنظیمات کلید ذخیره شد' : '✅ Key settings saved');
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Error'));
+    } finally {
+      setSavingKeyAction(false);
+    }
+  };
+
+  const setKeyPassword = async (tid: string, password: string) => {
+    setSavingKeyAction(true);
+    try {
+      await api.post(`/trading/tenders/${tid}/key-holders/set-password`, { password });
+      await refreshKeyConfig(tid);
+      setSetPasswordKey(null);
+      toast('success', fa ? '🔑 رمز کلید تنظیم شد' : '🔑 Key password saved');
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Error'));
+    } finally {
+      setSavingKeyAction(false);
+    }
+  };
+
+  const submitKeyCeremony = async (tid: string, password: string) => {
+    setSavingKeyAction(true);
+    try {
+      await api.post(`/trading/tenders/${tid}/key-holders/submit`, { password });
+      await refreshKeyConfig(tid);
+      toast('success', fa ? '🗝️ رمز شما تایید شد' : '🗝️ Your key was accepted');
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Error'));
+    } finally {
+      setSavingKeyAction(false);
+    }
+  };
+
+  const openMyKeys = () => {
+    setShowMyKeys(true);
+    setMyKeysLoading(true);
+    api.get<any[]>('/trading/key-holders/mine').then(setMyKeys).catch(() => {}).finally(() => setMyKeysLoading(false));
   };
 
   const closeTender = useCloseTender();
@@ -602,11 +636,6 @@ export function TenderManage() {
   };
 
   const handleAward = (id: string) => {
-    const cfg = getConfig(id);
-    if (cfg.enabled && !cfg.keys.every(k => k.entered)) {
-      setKeyCeremonyId(id);
-      return;
-    }
     doAward(id);
   };
 
@@ -614,7 +643,14 @@ export function TenderManage() {
     setKeyCeremonyId(null);
     awardTender.mutate(id, {
       onSuccess: () => { toast('success', fa ? '🔓 پاکت باز شد' : '🔓 Envelope opened'); setResultsId(id); },
-      onError: (e: any) => toast('error', e?.message || 'Error'),
+      onError: async (e: any) => {
+        if (/key-holders must submit/i.test(e?.message || '')) {
+          await refreshKeyConfig(id);
+          setKeyCeremonyId(id);
+        } else {
+          toast('error', e?.message || 'Error');
+        }
+      },
     });
   };
 
@@ -623,7 +659,7 @@ export function TenderManage() {
       {/* Top bar: new auction + my keys */}
       <div className="flex items-center justify-between gap-3">
         <button
-          onClick={() => setShowMyKeys(true)}
+          onClick={openMyKeys}
           className="px-3 py-2 rounded-lg text-sm font-medium border border-amber-500/40 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 transition-colors"
         >
           🗝️ {fa ? 'کلیدهای من' : 'My Keys'}
@@ -769,7 +805,8 @@ export function TenderManage() {
           <KeyConfigModal
             tender={t}
             config={getConfig(keyConfigTenderId)}
-            onSave={cfg => saveKeyConfig(keyConfigTenderId, cfg)}
+            staff={staff}
+            onSave={userIds => saveKeyConfig(keyConfigTenderId, userIds)}
             onClose={() => setKeyConfigTenderId(null)}
             fa={fa}
           />
@@ -777,7 +814,7 @@ export function TenderManage() {
       })()}
 
       {/* Key ceremony modal */}
-      {keyCeremonyId && (() => {
+      {keyCeremonyId && user && (() => {
         const t = tenders.find((x: any) => x.id === keyCeremonyId);
         if (!t) return null;
         const cfg = getConfig(keyCeremonyId);
@@ -785,10 +822,12 @@ export function TenderManage() {
           <KeyCeremonyModal
             tender={t}
             config={cfg}
-            onUpdate={newCfg => setKeyConfigs(prev => ({ ...prev, [keyCeremonyId]: newCfg }))}
+            currentUserId={user.id}
+            submitting={savingKeyAction}
+            onSubmit={password => submitKeyCeremony(keyCeremonyId, password)}
             onOpen={() => doAward(keyCeremonyId)}
             onClose={() => setKeyCeremonyId(null)}
-            onSetPassword={slot => setSetPasswordKey({ tenderId: keyCeremonyId, slot })}
+            onSetPassword={() => setSetPasswordKey({ tenderId: keyCeremonyId })}
             fa={fa}
           />
         );
@@ -796,16 +835,13 @@ export function TenderManage() {
 
       {/* Set password modal */}
       {setPasswordKey && (() => {
-        const cfg = getConfig(setPasswordKey.tenderId);
-        const key = cfg.keys.find(k => k.slot === setPasswordKey.slot);
         const t = tenders.find((x: any) => x.id === setPasswordKey.tenderId);
-        if (!key) return null;
         return (
           <SetPasswordModal
             tenderTitle={t?.title || setPasswordKey.tenderId}
-            keySlot={key.slot}
-            keyLabel={key.label}
-            onSave={(slot, hash, setAt) => setKeyPassword(setPasswordKey.tenderId, slot, hash, setAt)}
+            keyLabel={fa ? 'کلید شما' : 'Your key'}
+            saving={savingKeyAction}
+            onSave={password => setKeyPassword(setPasswordKey.tenderId, password)}
             onClose={() => setSetPasswordKey(null)}
             fa={fa}
           />
@@ -815,9 +851,9 @@ export function TenderManage() {
       {/* My keys modal */}
       {showMyKeys && (
         <MyKeysModal
-          keyConfigsByTender={keyConfigs}
-          tendersMap={Object.fromEntries(tenders.map((t: any) => [t.id, t]))}
-          onSetPassword={(tid, slot) => setSetPasswordKey({ tenderId: tid, slot })}
+          myKeys={myKeys}
+          loading={myKeysLoading}
+          onSetPassword={tid => setSetPasswordKey({ tenderId: tid })}
           onClose={() => setShowMyKeys(false)}
           fa={fa}
         />

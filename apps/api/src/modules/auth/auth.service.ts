@@ -406,7 +406,100 @@ export class AuthService {
     }
   }
 
+  async getAuditLog(companyId: number, query: any) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const where: any = {
+      companyId,
+      ...(query.action && { action: query.action }),
+      ...(query.search && { description: { contains: query.search, mode: 'insensitive' } }),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
+        include: { user: { select: { name: true } } },
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
+  }
+
   // ── Platform-wide company management (sys_admin only) ───────────────────
+
+  async getPlatformOverview() {
+    const [companies, totalUsers, requests, contracts, shipmentGroups, recentRequests] = await Promise.all([
+      this.prisma.company.findMany({
+        select: { id: true, name: true, country: true, isActive: true, _count: { select: { users: true } } },
+      }),
+      this.prisma.user.count(),
+      this.prisma.tradeRequest.findMany({
+        select: { buyerCompanyId: true, sellerCompanyId: true, amountIRR: true, status: true },
+      }),
+      this.prisma.contract.findMany({ select: { signedBuyer: true, signedSeller: true } }),
+      this.prisma.logisticsShipment.groupBy({ by: ['status'], _count: true }),
+      this.prisma.tradeRequest.findMany({
+        take: 8,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          buyerCompany: { select: { name: true } },
+          sellerCompany: { select: { name: true } },
+        },
+      }),
+    ]);
+
+    const byCompany = new Map<number, { txCount: number; txValue: number }>();
+    for (const r of requests) {
+      const amt = Number(r.amountIRR ?? 0);
+      for (const cid of [r.buyerCompanyId, r.sellerCompanyId].filter((x): x is number => x != null)) {
+        const cur = byCompany.get(cid) || { txCount: 0, txValue: 0 };
+        cur.txCount++;
+        cur.txValue += amt;
+        byCompany.set(cid, cur);
+      }
+    }
+
+    const companiesOut = companies.map(c => ({
+      id: c.id, name: c.name, country: c.country, active: c.isActive,
+      users: c._count.users,
+      txCount: byCompany.get(c.id)?.txCount || 0,
+      txValue: byCompany.get(c.id)?.txValue || 0,
+    }));
+
+    const totalTrade = requests.reduce((s, r) => s + Number(r.amountIRR ?? 0), 0);
+    const pendingTxs = requests.filter(r => r.status === 'PENDING').length;
+    const signedContracts = contracts.filter(c => c.signedBuyer && c.signedSeller).length;
+
+    return {
+      companies: companiesOut,
+      totals: {
+        companiesCount: companies.length,
+        activeCompanies: companies.filter(c => c.isActive).length,
+        totalUsers,
+        totalTxs: requests.length,
+        pendingTxs,
+        totalTrade,
+        totalContracts: contracts.length,
+        signedContracts,
+      },
+      shipmentStatusCounts: shipmentGroups.map(g => ({ status: g.status, count: g._count })),
+      recentTransactions: recentRequests.map(r => ({
+        id: r.id, product: r.product, amount: Number(r.amountIRR ?? 0), status: r.status.toLowerCase(),
+        buyer: r.buyerCompany?.name, seller: r.sellerCompany?.name,
+      })),
+    };
+  }
+
+  async getPlatformAuditLog(query: any) {
+    const limit = Math.min(50, Math.max(1, Number(query.limit) || 10));
+    return this.prisma.auditLog.findMany({
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: { user: { select: { name: true } }, company: { select: { name: true } } },
+    });
+  }
 
   async listAllCompanies() {
     return this.prisma.company.findMany({

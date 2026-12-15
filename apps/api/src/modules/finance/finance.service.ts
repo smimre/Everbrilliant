@@ -58,6 +58,13 @@ export class FinanceService {
     return inv;
   }
 
+  async convertProforma(companyId: number, id: string) {
+    const inv = await this.prisma.invoice.findFirst({ where: { id, sellerCompanyId: companyId } });
+    if (!inv) throw new NotFoundException('Invoice not found');
+    if (!inv.isProforma) throw new BadRequestException('Not a proforma invoice');
+    return this.prisma.invoice.update({ where: { id }, data: { isProforma: false } });
+  }
+
   async createInvoice(companyId: number, userId: number, dto: any) {
     const VAT = 9, TOL = 1;
     let subtotal = BigInt(0), discountTotal = BigInt(0), vatAmount = BigInt(0), tolAmount = BigInt(0);
@@ -89,12 +96,15 @@ export class FinanceService {
     const remaining = total;
 
     const date = new Date();
-    const id = `TINV-${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2,'0')}${String(date.getDate()).padStart(2,'0')}-${Math.random().toString(36).slice(2,7).toUpperCase()}`;
+    const isProforma = !!dto.isProforma;
+    const prefix = isProforma ? 'PRO' : 'TINV';
+    const id = `${prefix}-${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2,'0')}${String(date.getDate()).padStart(2,'0')}-${Math.random().toString(36).slice(2,7).toUpperCase()}`;
 
     const invoice = await this.prisma.invoice.create({
       data: {
         id,
         invoiceType: (dto.invoiceType || 'type1').toUpperCase() as any,
+        isProforma,
         sellerCompanyId: companyId,
         buyerCompanyId: dto.buyerCompanyId || companyId,
         requestId: dto.requestId,
@@ -456,5 +466,163 @@ export class FinanceService {
     const sumCredit = rows.reduce((s, r) => s + r.totalCredit, BigInt(0));
 
     return this.ser({ accounts: rows, totalDebit: sumDebit, totalCredit: sumCredit, isBalanced: sumDebit === sumCredit });
+  }
+
+  // ── Data export (CSV) ────────────────────
+
+  private toCsv(rows: Record<string, any>[]): string {
+    if (!rows.length) return '';
+    const cols = Object.keys(rows[0]);
+    const esc = (v: any) => {
+      if (v === null || v === undefined) return '';
+      const s = typeof v === 'bigint' ? v.toString() : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+  }
+
+  async exportInvoicesCsv(companyId: number, query: any) {
+    const where: Prisma.InvoiceWhereInput = {
+      OR: [{ sellerCompanyId: companyId }, { buyerCompanyId: companyId }],
+      ...(query.status && { status: query.status.toUpperCase() }),
+    };
+    const invoices = await this.prisma.invoice.findMany({
+      where, orderBy: { createdAt: 'desc' },
+      select: { id: true, invoiceNo: true, status: true, isProforma: true, currency: true, total: true, paid: true, remaining: true, issuedAt: true, dueAt: true },
+    });
+    return this.toCsv(invoices);
+  }
+
+  async exportInventoryCsv(companyId: number) {
+    const items = await this.prisma.inventoryItem.findMany({
+      where: { companyId },
+      select: { id: true, product: true, category: true, qty: true, unit: true, minQty: true, maxQty: true, location: true },
+    });
+    return this.toCsv(items);
+  }
+
+  // ── Exchange Rates (global, not company-scoped) ──
+
+  async getExchangeRates(query: any) {
+    const { skip, take, page, limit } = this.paginate(query);
+    const where: any = {
+      ...(query.fromCurrency && { fromCurrency: query.fromCurrency.toUpperCase() }),
+      ...(query.toCurrency && { toCurrency: query.toCurrency.toUpperCase() }),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.exchangeRate.findMany({ where, skip, take, orderBy: { date: 'desc' } }),
+      this.prisma.exchangeRate.count({ where }),
+    ]);
+    return this.ser(await this.paginatedResponse(data, total, page, limit));
+  }
+
+  async getLatestExchangeRates() {
+    const rates = await this.prisma.exchangeRate.findMany({ orderBy: { date: 'desc' }, take: 200 });
+    const latest = new Map<string, typeof rates[number]>();
+    for (const r of rates) {
+      const key = `${r.fromCurrency}_${r.toCurrency}`;
+      if (!latest.has(key)) latest.set(key, r);
+    }
+    return this.ser(Array.from(latest.values()));
+  }
+
+  async createExchangeRate(dto: { fromCurrency: string; toCurrency: string; rate: number; source?: string }) {
+    if (!dto.fromCurrency || !dto.toCurrency || !dto.rate) throw new BadRequestException('fromCurrency, toCurrency and rate are required');
+    const rate = await this.prisma.exchangeRate.create({
+      data: {
+        fromCurrency: dto.fromCurrency.toUpperCase(),
+        toCurrency: dto.toCurrency.toUpperCase(),
+        rate: dto.rate,
+        source: dto.source || 'manual',
+      },
+    });
+    return this.ser(rate);
+  }
+
+  // ── Budget ────────────────────────────────
+
+  async getBudgets(companyId: number, query: any) {
+    const { skip, take, page, limit } = this.paginate(query);
+    const where: Prisma.BudgetWhereInput = {
+      companyId,
+      ...(query.year && { year: Number(query.year) }),
+      ...(query.status && { status: query.status }),
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.budget.findMany({ where, skip, take, orderBy: { year: 'desc' }, include: { lines: true } }),
+      this.prisma.budget.count({ where }),
+    ]);
+    return this.ser(await this.paginatedResponse(data, total, page, limit));
+  }
+
+  async getBudget(companyId: number, id: string) {
+    const budget = await this.prisma.budget.findFirst({ where: { id, companyId }, include: { lines: true } });
+    if (!budget) throw new NotFoundException('Budget not found');
+    return this.ser(budget);
+  }
+
+  async createBudget(companyId: number, dto: any) {
+    const lines = (dto.lines || []) as { category: string; type?: 'revenue' | 'expense'; allocated: number; month?: number }[];
+    // "total"/"remaining" track the spending cap, so only expense lines count toward it —
+    // revenue lines are budgeted income, not something to track "remaining" against.
+    const total = lines.filter(l => l.type !== 'revenue').reduce((s, l) => s + BigInt(Math.round(l.allocated)), BigInt(0));
+    const budget = await this.prisma.budget.create({
+      data: {
+        companyId,
+        title: dto.title,
+        year: Number(dto.year),
+        currency: dto.currency || 'IRR',
+        total,
+        remaining: total,
+        lines: {
+          create: lines.map(l => ({
+            category: l.category,
+            type: l.type || 'expense',
+            allocated: BigInt(Math.round(l.allocated)),
+            remaining: BigInt(Math.round(l.allocated)),
+            month: l.month ?? null,
+          })),
+        },
+      },
+      include: { lines: true },
+    });
+    return this.ser(budget);
+  }
+
+  async addBudgetLine(companyId: number, budgetId: string, dto: { category: string; type?: 'revenue' | 'expense'; allocated: number; month?: number }) {
+    const budget = await this.prisma.budget.findFirst({ where: { id: budgetId, companyId } });
+    if (!budget) throw new NotFoundException('Budget not found');
+    const allocated = BigInt(Math.round(dto.allocated));
+    const [line] = await this.prisma.$transaction([
+      this.prisma.budgetLine.create({
+        data: { budgetId, category: dto.category, type: dto.type || 'expense', allocated, remaining: allocated, month: dto.month ?? null },
+      }),
+      ...(dto.type !== 'revenue' ? [this.prisma.budget.update({ where: { id: budgetId }, data: { total: { increment: allocated }, remaining: { increment: allocated } } })] : []),
+    ]);
+    return this.ser(line);
+  }
+
+  async updateBudgetStatus(companyId: number, id: string, status: string) {
+    const budget = await this.prisma.budget.findFirst({ where: { id, companyId } });
+    if (!budget) throw new NotFoundException('Budget not found');
+    const updated = await this.prisma.budget.update({ where: { id }, data: { status }, include: { lines: true } });
+    return this.ser(updated);
+  }
+
+  async recordBudgetSpend(companyId: number, lineId: number, amount: number) {
+    const line = await this.prisma.budgetLine.findUnique({ where: { id: lineId }, include: { budget: true } });
+    if (!line || line.budget.companyId !== companyId) throw new NotFoundException('Budget line not found');
+    const add = BigInt(Math.round(amount));
+    const [updatedLine, updatedBudget] = await this.prisma.$transaction([
+      this.prisma.budgetLine.update({
+        where: { id: lineId },
+        data: { spent: { increment: add }, remaining: { decrement: add } },
+      }),
+      this.prisma.budget.update({
+        where: { id: line.budgetId },
+        data: { spent: { increment: add }, remaining: { decrement: add } },
+      }),
+    ]);
+    return this.ser({ line: updatedLine, budget: updatedBudget });
   }
 }

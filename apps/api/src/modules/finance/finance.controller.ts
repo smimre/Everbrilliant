@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { FinanceService } from './finance.service';
 import { JwtAuthGuard, RequirePermissions } from '../auth/auth.guard';
 
@@ -17,6 +18,48 @@ export class FinanceController {
   @RequirePermissions('invoice_create')
   createInvoice(@Req() req: any, @Body() dto: any) {
     return this.finance.createInvoice(req.user.companyId, req.user.id, dto);
+  }
+
+  @Patch('invoices/:id/convert-proforma')
+  @RequirePermissions('invoice_create')
+  convertProforma(@Req() req: any, @Param('id') id: string) {
+    return this.finance.convertProforma(req.user.companyId, id);
+  }
+
+  // Data export
+  @Get('export/invoices')
+  @RequirePermissions('report_view')
+  async exportInvoices(@Req() req: any, @Query() q: any, @Res() res: Response) {
+    const csv = await this.finance.exportInvoicesCsv(req.user.companyId, q);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="invoices.csv"');
+    res.send(csv);
+  }
+
+  @Get('export/inventory')
+  @RequirePermissions('inventory_view')
+  async exportInventory(@Req() req: any, @Res() res: Response) {
+    const csv = await this.finance.exportInventoryCsv(req.user.companyId);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="inventory.csv"');
+    res.send(csv);
+  }
+
+  // Exchange rates (global)
+  @Get('exchange-rates')
+  getExchangeRates(@Query() q: any) {
+    return this.finance.getExchangeRates(q);
+  }
+
+  @Get('exchange-rates/latest')
+  getLatestExchangeRates() {
+    return this.finance.getLatestExchangeRates();
+  }
+
+  @Post('exchange-rates')
+  @RequirePermissions('acc_manage')
+  createExchangeRate(@Body() dto: any) {
+    return this.finance.createExchangeRate(dto);
   }
 
   @Get('invoices/:id')
@@ -106,5 +149,42 @@ export class FinanceController {
   @Get('reports/trial-balance')
   getTrialBalance(@Req() req: any) {
     return this.finance.getTrialBalance(req.user.companyId);
+  }
+
+  // Budget
+  @Get('budgets')
+  @RequirePermissions('budget_view')
+  getBudgets(@Req() req: any, @Query() q: any) {
+    return this.finance.getBudgets(req.user.companyId, q);
+  }
+
+  @Get('budgets/:id')
+  @RequirePermissions('budget_view')
+  getBudget(@Req() req: any, @Param('id') id: string) {
+    return this.finance.getBudget(req.user.companyId, id);
+  }
+
+  @Post('budgets')
+  @RequirePermissions('budget_manage')
+  createBudget(@Req() req: any, @Body() dto: any) {
+    return this.finance.createBudget(req.user.companyId, dto);
+  }
+
+  @Post('budgets/:id/lines')
+  @RequirePermissions('budget_manage')
+  addBudgetLine(@Req() req: any, @Param('id') id: string, @Body() dto: any) {
+    return this.finance.addBudgetLine(req.user.companyId, id, dto);
+  }
+
+  @Patch('budgets/:id/status')
+  @RequirePermissions('budget_manage')
+  updateBudgetStatus(@Req() req: any, @Param('id') id: string, @Body() dto: { status: string }) {
+    return this.finance.updateBudgetStatus(req.user.companyId, id, dto.status);
+  }
+
+  @Post('budgets/lines/:lineId/spend')
+  @RequirePermissions('budget_manage')
+  recordBudgetSpend(@Req() req: any, @Param('lineId') lineId: string, @Body() dto: { amount: number }) {
+    return this.finance.recordBudgetSpend(req.user.companyId, Number(lineId), dto.amount);
   }
 }

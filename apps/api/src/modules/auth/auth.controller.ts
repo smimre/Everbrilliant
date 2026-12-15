@@ -1,4 +1,4 @@
-import { Controller, Post, Patch, Delete, Param, Body, Get, UseGuards, Req, HttpCode, HttpStatus, ForbiddenException } from '@nestjs/common';
+import { Controller, Post, Patch, Delete, Param, Body, Get, Query, UseGuards, Req, HttpCode, HttpStatus, ForbiddenException } from '@nestjs/common';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto, RegisterDto, RefreshDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto, UpdateCompanyDto, SendOtpDto, CreateCompanyUserDto, CreateCompanyDto } from './auth.dto';
@@ -98,6 +98,12 @@ export class AuthController {
     return this.authService.deleteCompanyUser(req.user.companyId, Number(id));
   }
 
+  @Get('audit-log')
+  @RequirePermissions('audit_view')
+  getAuditLog(@Req() req: any, @Query() q: any) {
+    return this.authService.getAuditLog(req.user.companyId, q);
+  }
+
   // ── Platform-wide company management (sys_admin only — checked here,     ──
   // ── never via @RequirePermissions, since that decorator bypasses for    ──
   // ── company_admin too, which must NOT see other companies' data) ────────
@@ -110,6 +116,18 @@ export class AuthController {
   listAllCompanies(@Req() req: any) {
     this.assertSysAdmin(req.user);
     return this.authService.listAllCompanies();
+  }
+
+  @Get('platform/overview')
+  getPlatformOverview(@Req() req: any) {
+    this.assertSysAdmin(req.user);
+    return this.authService.getPlatformOverview();
+  }
+
+  @Get('platform/audit-log')
+  getPlatformAuditLog(@Req() req: any, @Query() q: any) {
+    this.assertSysAdmin(req.user);
+    return this.authService.getPlatformAuditLog(q);
   }
 
   @Post('platform/companies')

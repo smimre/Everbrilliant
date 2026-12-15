@@ -4,6 +4,7 @@ import { useLocaleStore } from '@/store/locale.store';
 import { useConnections } from '@/hooks/use-trading';
 import { useAuthStore } from '@/store/auth.store';
 import { useUIStore } from '@/store';
+import { api } from '@/lib/api-client';
 
 const CONN_COLORS = ['#3b82f6','#8b5cf6','#f59e0b','#10b981','#ef4444','#06b6d4'];
 
@@ -38,8 +39,21 @@ export function Connections() {
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState('');
 
-  const { data: rawConnections, isLoading } = useConnections();
+  const { data: rawConnections, isLoading, refetch } = useConnections();
   const apiConns: any[] = (rawConnections as any)?.data ?? [];
+
+  const [ratingSaving, setRatingSaving] = useState<string | null>(null);
+  const rateConnection = async (id: string, rating: number) => {
+    setRatingSaving(id);
+    try {
+      await api.patch(`/crm/connections/${id}/rating`, { rating });
+      refetch();
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Failed'));
+    } finally {
+      setRatingSaving(null);
+    }
+  };
 
   const partners = apiConns.map((c: any, i: number) => {
     const isA = c.companyAId === user?.companyId;
@@ -179,13 +193,21 @@ export function Connections() {
                         {p.country && <span>🌍 {p.country}</span>}
                         <span>{typeIcon} {fa ? typeLabel.fa : typeLabel.en}</span>
                         {p.connectedAt && <span>📅 {fmtDate(p.connectedAt)}</span>}
-                        {p.rating && <span>⭐ {p.rating}</span>}
                       </div>
                       {p.notes && <p className="text-xs text-[hsl(var(--muted-foreground))] mt-1 line-clamp-1">{p.notes}</p>}
                     </div>
                     <span className={`text-xs px-2 py-1 rounded-full shrink-0 ${p.status === 'active' ? 'bg-green-500/10 text-green-500' : 'bg-gray-500/10 text-gray-400'}`}>
                       {p.status === 'active' ? (fa ? 'فعال' : 'Active') : (fa ? 'غیرفعال' : 'Inactive')}
                     </span>
+                  </div>
+                  <div className="flex items-center gap-1 mt-2 ps-[52px]">
+                    {[1,2,3,4,5].map(n => (
+                      <button key={n} disabled={ratingSaving === p.id} onClick={() => rateConnection(p.id, n)}
+                        className="text-base leading-none disabled:opacity-40" title={fa ? `امتیاز ${n}` : `Rate ${n}`}>
+                        {(p.rating ?? 0) >= n ? '⭐' : '☆'}
+                      </button>
+                    ))}
+                    {p.rating && <span className="text-xs text-[hsl(var(--muted-foreground))] ms-1">({p.rating}/5)</span>}
                   </div>
                 </div>
               );

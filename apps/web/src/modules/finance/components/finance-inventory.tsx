@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
 import { useInventory, useAddInventory, useStockMove } from '@/hooks/use-finance';
+import { downloadCsv } from '@/lib/export-csv';
 
 export function FinanceInventory() {
   const { lang } = useLocaleStore();
@@ -29,9 +30,15 @@ export function FinanceInventory() {
           <h1 className="text-xl font-bold">📦 {fa ? 'انبار' : 'Inventory'}</h1>
           <p className="text-sm text-[hsl(var(--muted-foreground))]">{items.length} {fa ? 'قلم کالا' : 'items'}</p>
         </div>
-        <button onClick={() => setShowNew(true)} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium">
-          ➕ {fa ? 'کالای جدید' : 'New Item'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => downloadCsv('/finance/export/inventory', 'inventory.csv')}
+            className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium hover:bg-[hsl(var(--muted)/0.5)]">
+            📥 {fa ? 'خروجی CSV' : 'Export CSV'}
+          </button>
+          <button onClick={() => setShowNew(true)} className="px-4 py-2 rounded-lg bg-[hsl(var(--primary))] text-white text-sm font-medium">
+            ➕ {fa ? 'کالای جدید' : 'New Item'}
+          </button>
+        </div>
       </div>
 
       {/* KPIs */}

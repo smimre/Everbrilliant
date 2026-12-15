@@ -53,6 +53,12 @@ export class LogisticsController {
     return this.logistics.getCustoms(r.user.companyId, q);
   }
 
+  @Patch('shipments/:id/customs')
+  @RequirePermissions('shipment_manage')
+  updateCustoms(@Req() r: any, @Param('id') id: string, @Body() dto: { status: string; notes?: string }) {
+    return this.logistics.updateCustoms(r.user.companyId, id, dto);
+  }
+
   @Get('insurance')
   @RequirePermissions('shipment_view')
   getInsurance(@Req() r: any, @Query() q: any) {

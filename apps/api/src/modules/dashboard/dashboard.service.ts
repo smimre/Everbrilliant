@@ -72,4 +72,41 @@ export class DashboardService {
       recentActivity,
     };
   }
+
+  async globalSearch(companyId: number, q: string) {
+    if (!q || q.trim().length < 2) return { requests: [], contracts: [], invoices: [], tenders: [], companies: [] };
+    const term = q.trim();
+    const companyFilter = { OR: [{ buyerCompanyId: companyId }, { sellerCompanyId: companyId }] };
+
+    const [requests, contracts, invoices, tenders, companies] = await Promise.all([
+      this.prisma.tradeRequest.findMany({
+        where: { ...companyFilter, OR: [{ id: { contains: term, mode: 'insensitive' } }, { product: { contains: term, mode: 'insensitive' } }] },
+        take: 8, orderBy: { createdAt: 'desc' },
+        select: { id: true, product: true, status: true, createdAt: true },
+      }),
+      this.prisma.contract.findMany({
+        where: { ...companyFilter, OR: [{ id: { contains: term, mode: 'insensitive' } }, { title: { contains: term, mode: 'insensitive' } }] },
+        take: 8, orderBy: { createdAt: 'desc' },
+        select: { id: true, title: true, status: true, createdAt: true },
+      }),
+      this.prisma.invoice.findMany({
+        where: { OR: [{ sellerCompanyId: companyId }, { buyerCompanyId: companyId }], id: { contains: term, mode: 'insensitive' } },
+        take: 8, orderBy: { createdAt: 'desc' },
+        select: { id: true, status: true, total: true, createdAt: true },
+      }),
+      this.prisma.tender.findMany({
+        where: { companyId, title: { contains: term, mode: 'insensitive' } },
+        take: 8, orderBy: { createdAt: 'desc' },
+        select: { id: true, title: true, status: true, createdAt: true },
+      }),
+      this.prisma.company.findMany({
+        where: { name: { contains: term, mode: 'insensitive' } },
+        take: 8,
+        select: { id: true, name: true, country: true },
+      }),
+    ]);
+
+    const ser = (v: any) => JSON.parse(JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x)));
+    return ser({ requests, contracts, invoices, tenders, companies });
+  }
 }

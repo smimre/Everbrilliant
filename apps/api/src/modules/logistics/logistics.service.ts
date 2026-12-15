@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -114,6 +114,17 @@ export class LogisticsService {
         ...(dto.policyNo !== undefined && { policyNo: dto.policyNo }),
       },
       include: { stages: { orderBy: { stageOrder: 'asc' } } },
+    });
+    return this.serialize(result);
+  }
+
+  async updateCustoms(companyId: number, id: string, dto: { status: string; notes?: string }) {
+    const existing = await this.prisma.logisticsShipment.findFirst({ where: { id, companyId } });
+    if (!existing) throw new NotFoundException('Shipment not found');
+    if (existing.customsStatus === null) throw new BadRequestException('This shipment has no customs task (domestic shipment)');
+    const result = await this.prisma.logisticsShipment.update({
+      where: { id },
+      data: { customsStatus: dto.status, ...(dto.notes !== undefined && { customsNotes: dto.notes }) },
     });
     return this.serialize(result);
   }

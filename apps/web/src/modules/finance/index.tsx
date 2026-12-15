@@ -19,12 +19,13 @@ import { BalanceSheet } from './components/balance-sheet';
 import { IncomeStatement } from './components/income-statement';
 import { Budget } from './components/budget';
 import { FinanceReports } from './components/finance-reports';
+import { ExchangeRates } from './components/exchange-rates';
 
 type FinanceView =
   | 'dashboard' | 'dual-books' | 'coa' | 'journal' | 'ledger' | 'trial-balance'
   | 'invoices' | 'purchase-invoices' | 'treasury' | 'checks' | 'cashflow'
   | 'staff' | 'payroll' | 'inventory' | 'balance-sheet' | 'income-stmt'
-  | 'budget' | 'reports';
+  | 'budget' | 'reports' | 'exchange-rates';
 
 interface NavItem {
   id: FinanceView;
@@ -51,6 +52,7 @@ const NAV: NavItem[] = [
   { id: 'treasury',          label: 'Treasury & Bank',    labelFa: 'خزانه و بانک',       labelAr: 'الخزينة والبنك',            labelHi: 'कोषागार और बैंक',      icon: '🏦', section: 'cash' },
   { id: 'checks',            label: 'Checks',             labelFa: 'چک‌ها',              labelAr: 'الشيكات',                  labelHi: 'चेक',                  icon: '🗒️', section: 'cash' },
   { id: 'cashflow',          label: 'Cash Flow',          labelFa: 'جریان نقدی',         labelAr: 'التدفق النقدي',             labelHi: 'नकद प्रवाह',           icon: '💸', section: 'cash' },
+  { id: 'exchange-rates',    label: 'Exchange Rates',     labelFa: 'نرخ ارز',             labelAr: 'أسعار الصرف',               labelHi: 'विनिमय दर',            icon: '💱', section: 'cash' },
   // منابع انسانی
   { id: 'staff',             label: 'Staff',              labelFa: 'پرسنل',              labelAr: 'الموظفون',                 labelHi: 'कर्मचारी',             icon: '👥', section: 'hr' },
   { id: 'payroll',           label: 'Payroll',            labelFa: 'حقوق و دستمزد',      labelAr: 'الرواتب',                  labelHi: 'वेतन',                 icon: '💰', section: 'hr' },
@@ -98,6 +100,7 @@ export function FinanceModule({ initialView }: { initialView?: FinanceView } = {
       case 'treasury':          return <Treasury />;
       case 'checks':            return <Checks />;
       case 'cashflow':          return <Cashflow />;
+      case 'exchange-rates':    return <ExchangeRates />;
       case 'staff':             return <HRPage />;
       case 'payroll':           return <Payroll />;
       case 'inventory':         return <FinanceInventory />;

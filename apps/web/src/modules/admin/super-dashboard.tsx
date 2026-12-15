@@ -1,48 +1,20 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocaleStore } from '@/store/locale.store';
 import { useUIStore } from '@/store';
+import { api } from '@/lib/api-client';
+import { authService } from '@/services/auth.service';
 
-// ─── Mock data ────────────────────────────────────────────────────────────────
-const MOCK_COMPANIES = [
-  { id:'A1', name:'گروه تجاری رضایی', country:'Iran',   type:'trading',   users:12, active:true,  txCount:18, txValue:45200000000 },
-  { id:'A2', name:'تجارت نوین UAE',   country:'UAE',    type:'trading',   users:7,  active:true,  txCount:14, txValue:38500000000 },
-  { id:'A3', name:'مهر پارس',         country:'Iran',   type:'trading',   users:5,  active:true,  txCount:9,  txValue:22100000000 },
-  { id:'A4', name:'البيان للتجارة',   country:'Kuwait', type:'trading',   users:3,  active:true,  txCount:6,  txValue:18700000000 },
-  { id:'A5', name:'آلفا لجستیک',     country:'Iran',   type:'logistics', users:8,  active:true,  txCount:22, txValue:9800000000  },
-  { id:'A6', name:'تجارت البرز',      country:'Iran',   type:'trading',   users:4,  active:false, txCount:3,  txValue:4500000000  },
-];
+const ACTIVITY_ICON: Record<string, string> = { LOGIN: '🔑', LOGOUT: '🚪', CREATE: '➕', UPDATE: '✏️' };
 
-const MOCK_RECENT_TXS = [
-  { id:'REQ-009', product:'شکر خام — ۳۰۰ تن',    buyer:'گروه رضایی',   seller:'تجارت نوین UAE', amount:5100000000, status:'pending'   },
-  { id:'REQ-008', product:'گندم — ۲۰۰ تن',       buyer:'تجارت البرز',  seller:'مهر پارس',       amount:3200000000, status:'approved'  },
-  { id:'REQ-007', product:'روغن پالم — ۱۰۰ تن',  buyer:'البيان',       seller:'گروه رضایی',     amount:2100000000, status:'delivered' },
-  { id:'REQ-006', product:'چای سیلان — ۵۰ تن',   buyer:'گروه رضایی',   seller:'مهر پارس',       amount:1800000000, status:'delivered' },
-  { id:'REQ-005', product:'قهوه — ۲۰ تن',        buyer:'آلفا لجستیک',  seller:'تجارت نوین UAE', amount:980000000,  status:'approved'  },
-  { id:'REQ-004', product:'برنج باسماتی — ۱۵۰ تن',buyer:'البيان',      seller:'گروه رضایی',     amount:4800000000, status:'delivered' },
-  { id:'REQ-003', product:'نفت خام — ۵۰۰ بشکه',  buyer:'تجارت نوین',   seller:'مهر پارس',       amount:9250000000, status:'pending'   },
-  { id:'REQ-002', product:'ذرت — ۸۰۰ تن',        buyer:'گروه رضایی',   seller:'البيان',          amount:6400000000, status:'delivered' },
-];
-
-const MOCK_ACTIVITY = [
-  { icon:'🔑', text:'گروه رضایی — ورود موفق',         user:'احمد رضایی',   ts:'۵ دقیقه پیش'  },
-  { icon:'📋', text:'درخواست شکر خام REQ-009 ایجاد شد', user:'احمد رضایی',  ts:'۲۰ دقیقه پیش' },
-  { icon:'📄', text:'قرارداد الفا CNT-001 امضا شد',    user:'محمد کریمی',   ts:'۱ ساعت پیش'   },
-  { icon:'💰', text:'فاکتور SI-002 پرداخت شد',         user:'علی رضایی',    ts:'۲ ساعت پیش'   },
-  { icon:'🚛', text:'وضعیت EB-TRK-10023 بروزرسانی شد', user:'آلفا لجستیک', ts:'۳ ساعت پیش'   },
-  { icon:'👤', text:'کاربر جدید دعوت شد',              user:'احمد رضایی',   ts:'دیروز'         },
-  { icon:'⚙️', text:'تنظیمات اعلان‌ها تغییر کرد',    user:'سارا احمدی',   ts:'دیروز'         },
-  { icon:'🔌', text:'API Key جدید ایجاد شد',           user:'احمد رضایی',   ts:'۲ روز پیش'    },
-];
-
-const SHIPMENT_STATUSES = [
-  { key:'booked',     label:'رزرو',           labelEn:'Booked',       color:'#3b82f6', count:3  },
-  { key:'picked_up',  label:'تحویل گرفته',    labelEn:'Picked Up',    color:'#8b5cf6', count:2  },
-  { key:'in_transit', label:'در راه',          labelEn:'In Transit',   color:'#f59e0b', count:5  },
-  { key:'customs',    label:'گمرک',            labelEn:'Customs',      color:'#06b6d4', count:1  },
-  { key:'delivered',  label:'تحویل شده',      labelEn:'Delivered',    color:'#10b981', count:12 },
-  { key:'cancelled',  label:'لغو شده',        labelEn:'Cancelled',    color:'#ef4444', count:2  },
-];
+const SHIPMENT_STATUS_META: Record<string, { label: string; labelEn: string; color: string }> = {
+  booked:     { label: 'رزرو',          labelEn: 'Booked',     color: '#3b82f6' },
+  picked_up:  { label: 'تحویل گرفته',   labelEn: 'Picked Up',  color: '#8b5cf6' },
+  in_transit: { label: 'در راه',        labelEn: 'In Transit', color: '#f59e0b' },
+  customs:    { label: 'گمرک',          labelEn: 'Customs',    color: '#06b6d4' },
+  delivered:  { label: 'تحویل شده',     labelEn: 'Delivered',  color: '#10b981' },
+  cancelled:  { label: 'لغو شده',       labelEn: 'Cancelled',  color: '#ef4444' },
+};
 
 const STATUS_COLORS: Record<string,string> = { pending:'#f59e0b', approved:'#3b82f6', delivered:'#10b981', cancelled:'#ef4444', paid:'#10b981' };
 
@@ -52,24 +24,64 @@ function fmtB(n: number) {
   return n.toLocaleString('fa-IR') + ' ﷼';
 }
 
+interface Overview {
+  companies: { id: number; name: string; country: string; active: boolean; users: number; txCount: number; txValue: number }[];
+  totals: { companiesCount: number; activeCompanies: number; totalUsers: number; totalTxs: number; pendingTxs: number; totalTrade: number; totalContracts: number; signedContracts: number };
+  shipmentStatusCounts: { status: string; count: number }[];
+  recentTransactions: { id: string; product: string; amount: number; status: string; buyer?: string; seller?: string }[];
+}
+const EMPTY_OVERVIEW: Overview = { companies: [], totals: { companiesCount: 0, activeCompanies: 0, totalUsers: 0, totalTxs: 0, pendingTxs: 0, totalTrade: 0, totalContracts: 0, signedContracts: 0 }, shipmentStatusCounts: [], recentTransactions: [] };
+
 export function SuperDashboard() {
   const { lang } = useLocaleStore();
   const { toast } = useUIStore();
   const fa = lang === 'fa';
-  const [companies, setCompanies] = useState(MOCK_COMPANIES);
+  const [overview, setOverview] = useState<Overview>(EMPTY_OVERVIEW);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [txFilter, setTxFilter]   = useState('');
+  const [activity, setActivity]   = useState<any[]>([]);
+  const [activityLoading, setActivityLoading] = useState(true);
 
-  const totalTrade    = MOCK_COMPANIES.reduce((s,c) => s+c.txValue, 0);
-  const totalTxs      = MOCK_COMPANIES.reduce((s,c) => s+c.txCount, 0);
+  const loadOverview = () => {
+    setOverviewLoading(true);
+    api.get<Overview>('/auth/platform/overview').then(setOverview).catch(() => {}).finally(() => setOverviewLoading(false));
+  };
+
+  useEffect(() => {
+    loadOverview();
+    api.get<any[]>('/auth/platform/audit-log', { limit: 7 }).then(setActivity).catch(() => {}).finally(() => setActivityLoading(false));
+  }, []);
+
+  const fmtAgo = (iso: string) => {
+    const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (mins < 1) return fa ? 'همین الان' : 'just now';
+    if (mins < 60) return fa ? `${mins} دقیقه پیش` : `${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return fa ? `${hrs} ساعت پیش` : `${hrs}h ago`;
+    return new Date(iso).toLocaleDateString(fa ? 'fa-IR' : 'en-US');
+  };
+
+  const companies = overview.companies;
+  const { totalTrade, totalTxs, pendingTxs, totalUsers, signedContracts, totalContracts } = overview.totals;
+  const shipmentStatuses = overview.shipmentStatusCounts.map(s => ({ key: s.status, count: s.count, ...(SHIPMENT_STATUS_META[s.status] || { label: s.status, labelEn: s.status, color: '#64748b' }) }));
   const activeAccs    = companies.filter(c=>c.active).length;
-  const totalShips    = SHIPMENT_STATUSES.reduce((s,x)=>s+x.count,0);
-  const activeShips   = SHIPMENT_STATUSES.filter(s=>!['delivered','cancelled'].includes(s.key)).reduce((s,x)=>s+x.count,0);
+  const totalShips    = shipmentStatuses.reduce((s,x)=>s+x.count,0);
+  const activeShips   = shipmentStatuses.filter(s=>!['delivered','cancelled'].includes(s.key)).reduce((s,x)=>s+x.count,0);
 
   const topCompanies  = [...companies].sort((a,b)=>b.txValue-a.txValue).slice(0,5);
-  const filteredTxs   = txFilter ? MOCK_RECENT_TXS.filter(r=>r.status===txFilter) : MOCK_RECENT_TXS;
+  const filteredTxs   = txFilter ? overview.recentTransactions.filter(r=>r.status===txFilter) : overview.recentTransactions;
 
-  function toggleCompany(id: string) {
-    setCompanies(prev => prev.map(c => c.id===id ? {...c,active:!c.active} : c));
+  async function toggleCompany(id: number) {
+    setTogglingId(id);
+    try {
+      await authService.togglePlatformCompany(id);
+      loadOverview();
+    } catch (e: any) {
+      toast('error', e.message || (fa ? 'خطا' : 'Error'));
+    } finally {
+      setTogglingId(null);
+    }
   }
 
   return (
@@ -83,11 +95,11 @@ export function SuperDashboard() {
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[
           { ic:'🏢', label:fa?'شرکت‌های عضو':'Member Companies', val:companies.length, sub:activeAccs+(fa?' فعال':' active'),       color:'#3b82f6' },
-          { ic:'📋', label:fa?'کل معاملات':'Total Transactions',  val:totalTxs,         sub:MOCK_RECENT_TXS.filter(r=>r.status==='pending').length+(fa?' در انتظار':' pending'), color:'#8b5cf6' },
+          { ic:'📋', label:fa?'کل معاملات':'Total Transactions',  val:totalTxs,         sub:pendingTxs+(fa?' در انتظار':' pending'), color:'#8b5cf6' },
           { ic:'🚛', label:fa?'محموله فعال':'Active Shipments',   val:activeShips,      sub:totalShips+(fa?' کل':' total'),          color:'#06b6d4' },
           { ic:'💰', label:fa?'حجم کل معاملات':'Total Trade Vol', val:fmtB(totalTrade), sub:fa?'کل تراکنش‌ها':'all transactions',    color:'#10b981' },
-          { ic:'📄', label:fa?'قراردادهای امضا':'Signed Contracts',val:'3',             sub:fa?'از ۵ قرارداد':'of 5 total',           color:'#10b981' },
-          { ic:'👥', label:fa?'کل کاربران':'Total Users',         val:companies.reduce((s,c)=>s+c.users,0), sub:fa?'در همه شرکت‌ها':'across all companies', color:'#f59e0b' },
+          { ic:'📄', label:fa?'قراردادهای امضا':'Signed Contracts',val:signedContracts, sub:fa?`از ${totalContracts} قرارداد`:`of ${totalContracts} total`, color:'#10b981' },
+          { ic:'👥', label:fa?'کل کاربران':'Total Users',         val:totalUsers, sub:fa?'در همه شرکت‌ها':'across all companies', color:'#f59e0b' },
         ].map((k,i) => (
           <div key={i} className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-4">
             <div className="text-2xl mb-2">{k.ic}</div>
@@ -119,12 +131,16 @@ export function SuperDashboard() {
         <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-4">
           <h2 className="font-semibold text-sm mb-3">🕐 {fa?'آخرین رویدادها':'Recent Activity'}</h2>
           <div className="space-y-2">
-            {MOCK_ACTIVITY.slice(0,7).map((a,i) => (
-              <div key={i} className="flex items-start gap-2 py-1.5 border-b border-[hsl(var(--border)/0.5)]">
-                <span className="text-base shrink-0">{a.icon}</span>
+            {activityLoading ? (
+              <div className="text-xs text-[hsl(var(--muted-foreground))] py-4 text-center">{fa?'در حال بارگذاری…':'Loading…'}</div>
+            ) : activity.length === 0 ? (
+              <div className="text-xs text-[hsl(var(--muted-foreground))] py-4 text-center">{fa?'رویدادی ثبت نشده':'No activity yet'}</div>
+            ) : activity.map((a,i) => (
+              <div key={a.id ?? i} className="flex items-start gap-2 py-1.5 border-b border-[hsl(var(--border)/0.5)]">
+                <span className="text-base shrink-0">{ACTIVITY_ICON[a.action] || '📌'}</span>
                 <div className="flex-1 min-w-0">
-                  <div className="text-xs font-medium truncate">{a.text}</div>
-                  <div className="text-[10px] text-[hsl(var(--muted-foreground))]">{a.user} · {a.ts}</div>
+                  <div className="text-xs font-medium truncate">{a.description || a.module}{a.company?.name ? ` — ${a.company.name}` : ''}</div>
+                  <div className="text-[10px] text-[hsl(var(--muted-foreground))]">{a.user?.name || (fa?'سیستم':'System')} · {fmtAgo(a.createdAt)}</div>
                 </div>
               </div>
             ))}
@@ -136,7 +152,7 @@ export function SuperDashboard() {
       <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-4">
         <h2 className="font-semibold text-sm mb-3">🚛 {fa?'وضعیت محموله‌ها':'Shipment Status'}</h2>
         <div className="flex h-10 rounded-xl overflow-hidden gap-0.5 mb-3">
-          {SHIPMENT_STATUSES.map(s => {
+          {shipmentStatuses.map(s => {
             const pct = Math.round(s.count/totalShips*100);
             if (!pct) return null;
             return (
@@ -149,7 +165,7 @@ export function SuperDashboard() {
           })}
         </div>
         <div className="flex gap-3 flex-wrap">
-          {SHIPMENT_STATUSES.filter(s=>s.count>0).map(s => (
+          {shipmentStatuses.filter(s=>s.count>0).map(s => (
             <div key={s.key} className="flex items-center gap-1.5 text-xs">
               <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{background:s.color}}/>
               <span className="text-[hsl(var(--muted-foreground))]">{fa?s.label:s.labelEn}:</span>
@@ -214,7 +230,7 @@ export function SuperDashboard() {
           {companies.map(c => (
             <div key={c.id} className="flex items-center gap-3 px-4 py-3">
               <div className="w-9 h-9 rounded-xl bg-[hsl(var(--primary)/0.1)] flex items-center justify-center text-base shrink-0">
-                {c.type==='logistics'?'🚛':'🏢'}
+                🏢
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -227,13 +243,9 @@ export function SuperDashboard() {
               </div>
               <div className="text-end text-xs font-bold text-green-500">{fmtB(c.txValue)}</div>
               <div className="flex gap-1 shrink-0">
-                <button onClick={()=>toast('info', fa?'ورود به: '+c.name:'Login: '+c.name)}
-                  className="text-xs px-2 py-1 rounded-lg bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary)/0.2)]">
-                  {fa?'ورود':'Login'}
-                </button>
-                <button onClick={()=>toggleCompany(c.id)}
-                  className={`text-xs px-2 py-1 rounded-lg border transition-colors ${c.active?'border-red-500/30 text-red-500 hover:bg-red-500/10':'border-green-500/30 text-green-500 hover:bg-green-500/10'}`}>
-                  {c.active?(fa?'تعلیق':'Suspend'):(fa?'فعال':'Activate')}
+                <button disabled={togglingId===c.id} onClick={()=>toggleCompany(c.id)}
+                  className={`text-xs px-2 py-1 rounded-lg border transition-colors disabled:opacity-50 ${c.active?'border-red-500/30 text-red-500 hover:bg-red-500/10':'border-green-500/30 text-green-500 hover:bg-green-500/10'}`}>
+                  {togglingId===c.id ? '…' : c.active?(fa?'تعلیق':'Suspend'):(fa?'فعال':'Activate')}
                 </button>
               </div>
             </div>

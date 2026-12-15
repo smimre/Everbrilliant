@@ -349,6 +349,7 @@ model User {
   wipEntries        WIPEntry[]     @relation("WIPRecorder")
   qcInspections     QCInspection[] @relation("QCInspector")
   dealsCreated      Deal[]         @relation("DealCreator")
+  tenderKeyHolder   TenderKeyHolder[]
   blacklistEntries  CompanyBlacklist[] @relation("BlacklistCreator")
   messagesSent      Message[]      @relation("MessageSender")
 
@@ -627,6 +628,7 @@ model Tender {
   bids            Bid[]
   blacklist       TenderBlacklist[]
   invites         TenderInvite[]
+  keyHolders      TenderKeyHolder[]
 
   @@index([companyId])
   @@index([status])
@@ -697,6 +699,25 @@ model TenderInvite {
   @@index([token])
   @@index([tenderId])
   @@map("tender_invites")
+}
+
+// Key ceremony: a tender's designated key-holders must ALL submit their key
+// (re-entering their own login password) before the tender can be awarded.
+// No key-holders designated = award works as before (unrestricted).
+model TenderKeyHolder {
+  id              Int       @id @default(autoincrement())
+  tenderId        String
+  userId          Int
+  keyPasswordHash String?
+  assignedAt      DateTime  @default(now())
+  submittedAt     DateTime?
+
+  tender      Tender    @relation(fields: [tenderId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([tenderId, userId])
+  @@index([tenderId])
+  @@map("tender_key_holders")
 }
 
 model CompanyConnection {
@@ -856,6 +877,7 @@ model Invoice {
   paid            BigInt        @default(0)
   remaining       BigInt        @default(0)
   status          InvoiceStatus @default(DRAFT)
+  isProforma      Boolean       @default(false)
   currency        String        @default("IRR")
   exchangeRate    Decimal?      @db.Decimal(15, 4)
   issuedAt        String
@@ -1192,6 +1214,7 @@ model BudgetLine {
   id          Int       @id @default(autoincrement())
   budgetId    String
   category    String
+  type        String    @default("expense")
   allocated   BigInt
   spent       BigInt    @default(0)
   remaining   BigInt

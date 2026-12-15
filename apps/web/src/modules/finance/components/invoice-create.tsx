@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Alert } from '@/components/ui/alert';
 import { ArrowLeft, Plus, Trash2, Calculator } from 'lucide-react';
+import { api } from '@/lib/api-client';
 
 const VAT_RATE = 9;
 const TOL_RATE = 1;
@@ -26,6 +27,7 @@ const itemSchema = z.object({
 const schema = z.object({
   invoiceType: z.enum(['type1', 'type2', 'type3']),
   buyerCompanyId: z.number().min(1),
+  isProforma: z.boolean().optional(),
   issuedAt: z.string().min(1),
   dueAt: z.string().optional(),
   note: z.string().optional(),
@@ -51,14 +53,24 @@ export function InvoiceCreatePage({ onBack, onCreated }: InvoiceCreateProps) {
   const { mutateAsync, isPending } = useCreateInvoice();
   const [submitError, setSubmitError] = useState('');
 
-  const { register, control, handleSubmit, watch, formState: { errors } } = useForm<FormData>({
+  const { register, control, handleSubmit, watch, setValue, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
     defaultValues: {
       invoiceType: 'type1',
+      isProforma: false,
       issuedAt: new Date().toLocaleDateString('fa-IR'),
       items: [{ desc: '', qty: 1, unit: 'تن', unitPrice: 0, discountPct: 0 }],
     },
   });
+
+  const [buyerSearch, setBuyerSearch] = useState('');
+  const [buyerResults, setBuyerResults] = useState<{ id: number; name: string; country: string }[]>([]);
+  const [buyerName, setBuyerName] = useState('');
+  const searchBuyers = (q: string) => {
+    setBuyerSearch(q);
+    if (q.trim().length < 2) { setBuyerResults([]); return; }
+    api.get<{ id: number; name: string; country: string }[]>('/crm/search', { q }).then(setBuyerResults).catch(() => {});
+  };
 
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
   const watchedItems = watch('items');
@@ -90,7 +102,7 @@ export function InvoiceCreatePage({ onBack, onCreated }: InvoiceCreateProps) {
           hsCode: item.hsCode };
       });
       const result = await mutateAsync({ invoiceType: data.invoiceType, buyerCompanyId: data.buyerCompanyId,
-        issuedAt: data.issuedAt, dueAt: data.dueAt, note: data.note, items });
+        isProforma: data.isProforma, issuedAt: data.issuedAt, dueAt: data.dueAt, note: data.note, items });
       onCreated(result.id);
     } catch (e: any) {
       setSubmitError(e.message);
@@ -100,12 +112,13 @@ export function InvoiceCreatePage({ onBack, onCreated }: InvoiceCreateProps) {
   const t = { title: lang === 'fa' ? 'صدور فاکتور جدید' : 'New Invoice',
     addRow: lang === 'fa' ? '+ افزودن ردیف' : '+ Add Row',
     submit: lang === 'fa' ? 'صدور فاکتور' : 'Issue Invoice' };
+  const isProforma = watch('isProforma');
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
       <div className="flex items-center gap-3">
         <Button type="button" variant="ghost" onClick={onBack}><ArrowLeft className="h-4 w-4" /></Button>
-        <h1 className="text-2xl font-bold">🧾 {t.title}</h1>
+        <h1 className="text-2xl font-bold">🧾 {isProforma ? (lang === 'fa' ? 'پیش‌فاکتور جدید' : 'New Proforma Invoice') : t.title}</h1>
       </div>
 
       {submitError && <Alert type="error">{submitError}</Alert>}
@@ -114,9 +127,28 @@ export function InvoiceCreatePage({ onBack, onCreated }: InvoiceCreateProps) {
       <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Select label={lang === 'fa' ? 'نوع فاکتور' : 'Invoice Type'} {...register('invoiceType')}
           options={[{value:'type1',label:'Type 1 — رسمی'},{value:'type2',label:'Type 2 — ساده'},{value:'type3',label:'Type 3 — صادراتی'}]} />
+        <div className="relative">
+          <Input label={lang === 'fa' ? 'خریدار (جستجو) *' : 'Buyer Company (search) *'} value={buyerName || buyerSearch}
+            onChange={e => { setBuyerName(''); searchBuyers(e.target.value); }} error={errors.buyerCompanyId?.message as string}
+            placeholder={lang === 'fa' ? 'نام شرکت...' : 'Company name...'} />
+          {buyerResults.length > 0 && !buyerName && (
+            <div className="absolute z-10 mt-1 w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] shadow-lg max-h-48 overflow-y-auto">
+              {buyerResults.map(c => (
+                <button key={c.id} type="button" onClick={() => { setValue('buyerCompanyId', c.id, { shouldValidate: true }); setBuyerName(c.name); setBuyerResults([]); }}
+                  className="w-full text-start px-3 py-2 text-sm hover:bg-[hsl(var(--muted)/0.5)]">
+                  {c.name} <span className="text-xs text-[hsl(var(--muted-foreground))]">({c.country})</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <Input label={lang === 'fa' ? 'تاریخ صدور' : 'Issue Date'} {...register('issuedAt')} error={errors.issuedAt?.message} />
         <Input label={lang === 'fa' ? 'تاریخ سررسید' : 'Due Date'} {...register('dueAt')} />
         <Input label={lang === 'fa' ? 'یادداشت' : 'Note'} {...register('note')} />
+        <label className="flex items-center gap-2 text-sm font-medium col-span-2 lg:col-span-1">
+          <input type="checkbox" {...register('isProforma')} className="h-4 w-4 rounded border-[hsl(var(--border))]" />
+          {lang === 'fa' ? 'پیش‌فاکتور (بدون ثبت مالیاتی)' : 'Proforma (no tax-office registration)'}
+        </label>
       </div>
 
       {/* Items */}
@@ -189,7 +221,7 @@ export function InvoiceCreatePage({ onBack, onCreated }: InvoiceCreateProps) {
 
       <div className="flex justify-end gap-3">
         <Button type="button" variant="secondary" onClick={onBack}>{lang === 'fa' ? 'انصراف' : 'Cancel'}</Button>
-        <Button type="submit" loading={isPending}><Calculator className="h-4 w-4" />{t.submit}</Button>
+        <Button type="submit" loading={isPending}><Calculator className="h-4 w-4" />{isProforma ? (lang === 'fa' ? 'صدور پیش‌فاکتور' : 'Issue Proforma') : t.submit}</Button>
       </div>
     </form>
   );

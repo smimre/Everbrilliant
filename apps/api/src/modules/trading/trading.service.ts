@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
 import { EmailService } from '../notifications/email.service';
 import { SmsService } from '../notifications/sms.service';
 import { WhatsAppService } from '../notifications/whatsapp.service';
@@ -346,7 +347,109 @@ export class TradingService {
     const t = await this.prisma.tender.findFirst({ where: { id, companyId } });
     if (!t) throw new NotFoundException('Tender not found');
     if (t.status !== 'CLOSED') throw new BadRequestException('Tender must be closed first');
+
+    const holders = await this.prisma.tenderKeyHolder.findMany({ where: { tenderId: id } });
+    if (holders.length > 0 && holders.some(h => !h.submittedAt)) {
+      throw new ForbiddenException('All designated key-holders must submit their key before this tender can be awarded');
+    }
+
     return this.prisma.tender.update({ where: { id }, data: { status: 'AWARDED', awardDate: new Date() } });
+  }
+
+  // ── Key Ceremony ──────────────────────────────────────────────
+  // Each key-holder sets their OWN key password (separate from their login
+  // password) once, privately — the assigning admin never sees it, only
+  // whether it's been set. All holders must then submit it to unlock award.
+
+  private keyHolderDto(h: { id: number; user: { id: number; name: string; phone: string }; keyPasswordHash: string | null; assignedAt: Date; submittedAt: Date | null }) {
+    return {
+      id: h.id, user: h.user, hasPassword: !!h.keyPasswordHash,
+      submitted: !!h.submittedAt, assignedAt: h.assignedAt, submittedAt: h.submittedAt,
+    };
+  }
+
+  async getKeyHolders(companyId: number, tenderId: string) {
+    const t = await this.prisma.tender.findFirst({ where: { id: tenderId, companyId } });
+    if (!t) throw new NotFoundException('Tender not found');
+    const holders = await this.prisma.tenderKeyHolder.findMany({
+      where: { tenderId },
+      include: { user: { select: { id: true, name: true, phone: true } } },
+      orderBy: { id: 'asc' },
+    });
+    return holders.map(h => this.keyHolderDto(h));
+  }
+
+  async setKeyHolders(companyId: number, tenderId: string, userIds: number[]) {
+    const t = await this.prisma.tender.findFirst({ where: { id: tenderId, companyId } });
+    if (!t) throw new NotFoundException('Tender not found');
+    if (t.status === 'AWARDED') throw new BadRequestException('Tender already awarded');
+
+    const validUsers = await this.prisma.user.findMany({ where: { id: { in: userIds }, companyId } });
+    if (validUsers.length !== userIds.length) throw new BadRequestException('All key-holders must belong to your company');
+
+    await this.prisma.$transaction([
+      this.prisma.tenderKeyHolder.deleteMany({ where: { tenderId, userId: { notIn: userIds } } }),
+      ...userIds.map(userId =>
+        this.prisma.tenderKeyHolder.upsert({
+          where: { tenderId_userId: { tenderId, userId } },
+          create: { tenderId, userId },
+          update: {},
+        })
+      ),
+    ]);
+    return this.getKeyHolders(companyId, tenderId);
+  }
+
+  async setMyKeyPassword(userId: number, tenderId: string, password: string) {
+    if (!password || password.length < 6) throw new BadRequestException('Password must be at least 6 characters');
+    const holder = await this.prisma.tenderKeyHolder.findUnique({ where: { tenderId_userId: { tenderId, userId } } });
+    if (!holder) throw new ForbiddenException('You are not a designated key-holder for this tender');
+    if (holder.submittedAt) throw new BadRequestException('Key already submitted for this ceremony');
+    const hash = await bcrypt.hash(password, 12);
+    await this.prisma.tenderKeyHolder.update({ where: { id: holder.id }, data: { keyPasswordHash: hash } });
+    return { saved: true };
+  }
+
+  async submitKey(userId: number, tenderId: string, password: string) {
+    const holder = await this.prisma.tenderKeyHolder.findUnique({ where: { tenderId_userId: { tenderId, userId } } });
+    if (!holder) throw new ForbiddenException('You are not a designated key-holder for this tender');
+    if (holder.submittedAt) throw new BadRequestException('Key already submitted');
+    if (!holder.keyPasswordHash) throw new BadRequestException('Set your key password first');
+
+    const valid = await bcrypt.compare(password, holder.keyPasswordHash);
+    if (!valid) throw new ForbiddenException('Incorrect key password');
+
+    await this.prisma.tenderKeyHolder.update({ where: { id: holder.id }, data: { submittedAt: new Date() } });
+    const remaining = await this.prisma.tenderKeyHolder.count({ where: { tenderId, submittedAt: null } });
+    return { submitted: true, allSubmitted: remaining === 0 };
+  }
+
+  async getMyKeyAssignments(companyId: number, userId: number) {
+    const holders = await this.prisma.tenderKeyHolder.findMany({
+      where: { userId, tender: { companyId } },
+      include: { tender: { select: { id: true, title: true, status: true } } },
+      orderBy: { assignedAt: 'desc' },
+    });
+    const counts = await this.prisma.tenderKeyHolder.groupBy({
+      by: ['tenderId'],
+      where: { tenderId: { in: holders.map(h => h.tenderId) } },
+      _count: { _all: true },
+    });
+    const submittedCounts = await this.prisma.tenderKeyHolder.groupBy({
+      by: ['tenderId'],
+      where: { tenderId: { in: holders.map(h => h.tenderId) }, submittedAt: { not: null } },
+      _count: { _all: true },
+    });
+    const totalByTender = Object.fromEntries(counts.map(c => [c.tenderId, c._count._all]));
+    const submittedByTender = Object.fromEntries(submittedCounts.map(c => [c.tenderId, c._count._all]));
+
+    return holders.map(h => ({
+      tenderId: h.tenderId,
+      tender: h.tender,
+      hasPassword: !!h.keyPasswordHash,
+      submitted: !!h.submittedAt,
+      progress: { submitted: submittedByTender[h.tenderId] || 0, total: totalByTender[h.tenderId] || 0 },
+    }));
   }
 
   async createTenderInvite(companyId: number, tenderId: string) {
